@@ -18,10 +18,12 @@
       },
     };
   </script>
+  <!-- Supabase JavaScript Library (for cloud login & sync) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden">
 
-  <!-- Auth Screen (Multi-Account Login / Create Account) -->
+  <!-- Auth Screen (Cloud Account Login / Create Account) -->
   <div id="auth-screen" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 overflow-y-auto hidden">
     <!-- Rendered by JS -->
   </div>
@@ -59,11 +61,12 @@
       <!-- Rendered by JS -->
     </div>
 
-    <!-- Footer Info -->
+    <!-- Footer Info (Live Cloud Sync Status) -->
     <div class="p-4 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
-      <span>Auto-saved locally</span>
-      <span class="inline-flex items-center gap-1 text-emerald-400">
-        <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Ready
+      <span id="sync-label">Cloud sync ready</span>
+      <span id="sync-badge" class="inline-flex items-center gap-1 text-emerald-400">
+        <span id="sync-dot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span id="sync-text">Synced</span>
       </span>
     </div>
   </aside>
@@ -109,14 +112,26 @@
 
   <script>
     // =========================================================================
-    // 1. CONSTANTS, STARTER DICTIONARY & NAVIGATION CONFIG
+    // 1. CONSTANTS, SUPABASE CONFIG, STARTER DICTIONARY & NAVIGATION CONFIG
     // =========================================================================
     const STORAGE_KEY = "secondBrainData_v1";
     const LEGACY_STORAGE_KEY = STORAGE_KEY;
     const ACCOUNTS_KEY = "secondBrainAccounts_v1";
     const ACTIVE_USER_KEY = "secondBrainActiveUser_v1";
     const LEGACY_MIGRATED_KEY = "secondBrainLegacyMigrated_v1";
-    const MIN_PASSWORD_LENGTH = 4; // Adjust anytime if you want stricter passwords
+    const MIN_PASSWORD_LENGTH = 6; // Supabase Auth requires at least 6 characters
+
+    // Supabase Cloud Connection (Auth + second_brain_data Sync)
+    const SUPABASE_URL = "https://fxfgkbweilmqbotcgjus.supabase.co";
+    const SUPABASE_KEY = "sb_publishable_9YtE5psjBvo0VJevGHVlSw_mFpb1IQA";
+    const supabaseClient = window.supabase
+      ? window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY)
+      : null;
+
+    let activeUserId = "";
+    let activeUserDisplayName = "";
+    let cloudSaveTimer = null;
+
     const THOUGHT_CATEGORIES = ["General", "Coding", "Study", "Health", "Project", "Personal"];
     const PRIORITIES = ["High", "Medium", "Low"];
     const MOODS = ["Happy", "Calm", "Focused", "Motivated", "Neutral", "Tired", "Stressed", "Anxious"];
@@ -151,10 +166,10 @@
       { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Find anything and export backups" }
     ];
 
-    let activeUserEmail = getActiveUserEmail();
+    let activeUserEmail = "";
     let authMode = "login";
     let authPrefillEmail = "";
-    let state = activeUserEmail ? loadState(activeUserEmail) : createDefaultState();
+    let state = createDefaultState();
     let activeTab = "dashboard";
     let undoStack = [];
     let thoughtFilter = "All";
@@ -167,7 +182,74 @@
     let isDissolvingDump = false;
 
     // -------------------------------------------------------------------------
-    // Multi-Account Helpers (Isolated Storage per Email ID + Password Hashing)
+    // Supabase Cloud Sync Helpers
+    // -------------------------------------------------------------------------
+    function setSyncStatus(mode) {
+      const label = document.getElementById("sync-label");
+      const badge = document.getElementById("sync-badge");
+      const dot = document.getElementById("sync-dot");
+      const text = document.getElementById("sync-text");
+      if (!label || !badge || !dot || !text) return;
+
+      if (mode === "saving") {
+        label.textContent = "Saving to cloud...";
+        badge.className = "inline-flex items-center gap-1 text-amber-300";
+        dot.className = "w-2 h-2 rounded-full bg-amber-300 animate-pulse";
+        text.textContent = "Syncing";
+      } else if (mode === "offline") {
+        label.textContent = "Saved locally";
+        badge.className = "inline-flex items-center gap-1 text-rose-300";
+        dot.className = "w-2 h-2 rounded-full bg-rose-400";
+        text.textContent = "Offline";
+      } else {
+        label.textContent = "Auto-saved to cloud";
+        badge.className = "inline-flex items-center gap-1 text-emerald-400";
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400";
+        text.textContent = "Synced";
+      }
+    }
+
+    async function loadFromCloud(userId) {
+      if (!supabaseClient || !userId) return null;
+      const { data, error } = await supabaseClient
+        .from("second_brain_data")
+        .select("data")
+        .eq("user_id", userId)
+        .maybeSingle();
+
+      if (error) {
+        console.error("Cloud load failed:", error.message);
+        setSyncStatus("offline");
+        return null;
+      }
+      setSyncStatus("synced");
+      return data ? data.data : null;
+    }
+
+    function scheduleCloudSave() {
+      if (!supabaseClient || !activeUserId) return;
+      setSyncStatus("saving");
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = setTimeout(async () => {
+        try {
+          const { error } = await supabaseClient
+            .from("second_brain_data")
+            .upsert({
+              user_id: activeUserId,
+              data: state,
+              updated_at: new Date().toISOString()
+            });
+          if (error) throw error;
+          setSyncStatus("synced");
+        } catch (err) {
+          console.error("Cloud save failed:", err.message);
+          setSyncStatus("offline");
+        }
+      }, 800);
+    }
+
+    // -------------------------------------------------------------------------
+    // Local Cache & Account Helpers
     // -------------------------------------------------------------------------
     function getAccounts() {
       try {
@@ -178,15 +260,6 @@
       } catch (err) {
         console.error("Failed to read accounts:", err);
         return {};
-      }
-    }
-
-    function saveAccounts(accounts) {
-      try {
-        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
-      } catch (err) {
-        console.error("Failed to save accounts:", err);
-        showToast("Storage full — could not save account info.", "error");
       }
     }
 
@@ -245,60 +318,6 @@
       }
     }
 
-    function generateSalt() {
-      const bytes = new Uint8Array(12);
-      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
-        window.crypto.getRandomValues(bytes);
-      } else {
-        for (let i = 0; i < bytes.length; i++) {
-          bytes[i] = Math.floor(Math.random() * 256);
-        }
-      }
-      return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
-    }
-
-    /**
-     * Hashes salt+password using Web Crypto SHA-256 when available.
-     * Falls back to a deterministic multi-round JS hash on older webviews / file://
-     * so accounts always keep working on mobile phones.
-     */
-    async function computeHash(input, forceFallback = false) {
-      if (!forceFallback && window.isSecureContext && window.crypto && window.crypto.subtle) {
-        try {
-          const encoded = new TextEncoder().encode(input);
-          const digest = await window.crypto.subtle.digest("SHA-256", encoded);
-          const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-          return `sha256:${hex}`;
-        } catch (err) {
-          // Fall back if Web Crypto is blocked by browser context
-        }
-      }
-      let h1 = 0x811c9dc5;
-      let h2 = 0x9e3779b9;
-      for (let round = 0; round < 500; round++) {
-        for (let i = 0; i < input.length; i++) {
-          const ch = input.charCodeAt(i);
-          h1 = Math.imul(h1 ^ (ch + round), 0x01000193) >>> 0;
-          h2 = Math.imul(h2 ^ (ch + h1), 0x85ebca6b) >>> 0;
-        }
-      }
-      return `local:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
-    }
-
-    async function hashPassword(password, salt) {
-      return computeHash(`${salt}:${password}`);
-    }
-
-    async function verifyPassword(password, salt, storedHash) {
-      const stored = String(storedHash || "");
-      if (stored.startsWith("sha256:") && !(window.isSecureContext && window.crypto && window.crypto.subtle)) {
-        throw new Error("Please open this account over HTTPS (or a modern browser) to verify its password.");
-      }
-      const useFallback = stored.startsWith("local:");
-      const candidate = await computeHash(`${salt}:${password}`, useFallback);
-      return candidate === stored;
-    }
-
     function mergeLoadedState(parsed) {
       const def = createDefaultState();
       if (!parsed || typeof parsed !== "object") return def;
@@ -331,12 +350,14 @@
 
     function saveState() {
       if (!activeUserEmail) return;
+      // 1. Save a fast local copy in this browser
       try {
         localStorage.setItem(getUserStorageKey(activeUserEmail), JSON.stringify(state));
       } catch (err) {
-        console.error("Failed to save state:", err);
-        showToast("Storage full — consider exporting a JSON backup.", "error");
+        console.error("Failed to save local cache:", err);
       }
+      // 2. Sync to Supabase cloud
+      scheduleCloudSave();
     }
 
     function resetSessionViewState() {
@@ -358,18 +379,17 @@
       const card = document.getElementById("account-card");
       const headerBtn = document.getElementById("header-logout-btn");
       const headerName = document.getElementById("header-user-name");
-      const accounts = getAccounts();
-      const acc = activeUserEmail ? accounts[activeUserEmail] : null;
 
-      if (!acc) {
+      if (!activeUserEmail) {
         if (card) card.innerHTML = "";
         if (headerBtn) headerBtn.classList.add("hidden");
         return;
       }
 
-      const initial = (acc.displayName || acc.email || "U").trim().charAt(0).toUpperCase();
+      const displayName = activeUserDisplayName || activeUserEmail.split("@")[0];
+      const initial = displayName.trim().charAt(0).toUpperCase();
       if (headerBtn) headerBtn.classList.remove("hidden");
-      if (headerName) headerName.textContent = acc.displayName || acc.email.split("@")[0];
+      if (headerName) headerName.textContent = displayName;
 
       if (card) {
         card.innerHTML = `
@@ -379,14 +399,14 @@
                 ${esc(initial)}
               </div>
               <div class="min-w-0">
-                <p class="text-xs font-semibold text-white truncate">${esc(acc.displayName || "User")}</p>
-                <p class="text-[10px] text-slate-400 truncate" title="${esc(acc.email)}">${esc(acc.email)}</p>
+                <p class="text-xs font-semibold text-white truncate">${esc(displayName)}</p>
+                <p class="text-[10px] text-slate-400 truncate" title="${esc(activeUserEmail)}">${esc(activeUserEmail)}</p>
               </div>
             </div>
             <button
               type="button"
               onclick="logoutAccount()"
-              title="Log out / switch ID"
+              title="Log out / switch account"
               class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 shrink-0 transition"
             >Log Out</button>
           </div>
@@ -397,14 +417,6 @@
     function setAuthMode(mode) {
       authMode = mode === "register" ? "register" : "login";
       renderAuthScreen();
-    }
-
-    function selectSavedAccount(email) {
-      authMode = "login";
-      authPrefillEmail = email || "";
-      renderAuthScreen();
-      const pwdInput = document.getElementById("auth-password");
-      if (pwdInput) pwdInput.focus();
     }
 
     function showAuthError(message) {
@@ -423,8 +435,6 @@
       const screen = document.getElementById("auth-screen");
       if (!screen) return;
 
-      const accounts = getAccounts();
-      const savedList = Object.values(accounts).sort((a, b) => a.email.localeCompare(b.email));
       const isRegister = authMode === "register";
       const canMigrate = isRegister && hasUnmigratedLegacyData();
       const legacyStats = canMigrate ? getLegacySummary() : null;
@@ -437,7 +447,7 @@
             <div class="w-11 h-11 rounded-2xl bg-indigo-600 flex items-center justify-center font-bold text-white text-lg shadow-lg shadow-indigo-500/25">SB</div>
             <div>
               <h1 class="text-xl font-bold text-white tracking-tight">SecondBrain</h1>
-              <p class="text-xs text-slate-400">Each Email ID gets its own private data space</p>
+              <p class="text-xs text-slate-400">Cloud-synced private space for every account</p>
             </div>
           </div>
 
@@ -455,7 +465,7 @@
             >Create Account</button>
           </div>
 
-          <!-- Inline Error Message -->
+          <!-- Inline Error / Status Message -->
           <div id="auth-error" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 font-medium"></div>
 
           <!-- Auth Form -->
@@ -481,7 +491,7 @@
             </div>
 
             <div>
-              <label class="block text-xs text-slate-400 mb-1">App Password ${isRegister ? `(min ${MIN_PASSWORD_LENGTH} characters)` : ""}</label>
+              <label class="block text-xs text-slate-400 mb-1">Password ${isRegister ? `(min ${MIN_PASSWORD_LENGTH} characters)` : ""}</label>
               <input
                 id="auth-password"
                 type="password"
@@ -494,26 +504,26 @@
 
             ${isRegister ? `
               <div>
-                <label class="block text-xs text-slate-400 mb-1">Confirm App Password</label>
+                <label class="block text-xs text-slate-400 mb-1">Confirm Password</label>
                 <input
                   id="auth-confirm"
                   type="password"
                   required
                   autocomplete="new-password"
-                  placeholder="Re-enter your app password"
+                  placeholder="Re-enter your password"
                   class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
                 />
               </div>
 
               <div class="px-3 py-2 rounded-xl bg-amber-950/35 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
-                🔒 <strong>Safety tip:</strong> Do <strong>not</strong> enter your real Gmail password. Pick a separate password just for this browser app.
+                🔒 <strong>Safety tip:</strong> Do <strong>not</strong> enter your real Gmail password. Pick a separate password just for SecondBrain.
               </div>
 
               ${canMigrate ? `
                 <label class="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 cursor-pointer">
                   <input id="auth-migrate-legacy" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-emerald-500 shrink-0" />
                   <span class="text-xs text-emerald-200 leading-relaxed">
-                    <strong>Existing data found!</strong> Move your saved SecondBrain data into this account
+                    <strong>Existing browser data found!</strong> Upload it into your new cloud account
                     ${legacyStats ? `(${legacyStats.words} words, ${legacyStats.tasks} tasks, ${legacyStats.thoughts} thoughts)` : ""}.
                   </span>
                 </label>
@@ -527,24 +537,8 @@
             >${isRegister ? "Create Account & Enter" : "Sign In"}</button>
           </form>
 
-          ${!isRegister && savedList.length > 0 ? `
-            <div class="pt-3 border-t border-slate-800 space-y-2">
-              <p class="text-[11px] font-medium text-slate-400">Saved accounts on this browser (tap to fill):</p>
-              <div class="flex flex-wrap gap-1.5">
-                ${savedList.map(acc => `
-                  <button
-                    type="button"
-                    data-email="${esc(acc.email)}"
-                    onclick="selectSavedAccount(this.dataset.email)"
-                    class="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition truncate max-w-full"
-                  >${esc(acc.email)}</button>
-                `).join("")}
-              </div>
-            </div>
-          ` : ""}
-
           <p class="text-[11px] text-slate-500 text-center leading-relaxed">
-            Accounts stay privately inside this browser. Export a <strong>.json backup</strong> to move your data to another phone or computer.
+            Your data syncs securely via Supabase and stays private to your account.
           </p>
         </div>
       `;
@@ -553,6 +547,11 @@
     async function handleRegisterSubmit(e) {
       e.preventDefault();
       showAuthError("");
+      if (!supabaseClient) {
+        showAuthError("Supabase library failed to load. Check your internet connection and refresh.");
+        return;
+      }
+
       const btn = document.getElementById("auth-submit-btn");
       const nameInput = document.getElementById("auth-name");
       const emailInput = document.getElementById("auth-email");
@@ -570,7 +569,7 @@
         return;
       }
       if (password.length < MIN_PASSWORD_LENGTH) {
-        showAuthError(`App password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+        showAuthError(`Password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
         return;
       }
       if (password !== confirm) {
@@ -578,27 +577,28 @@
         return;
       }
 
-      const accounts = getAccounts();
-      if (accounts[email]) {
-        showAuthError("An account with this email already exists on this browser. Switch to Sign In instead.");
-        return;
-      }
-
       if (btn) btn.disabled = true;
       try {
-        const salt = generateSalt();
-        const passwordHash = await hashPassword(password, salt);
-
-        accounts[email] = {
+        const { data, error } = await supabaseClient.auth.signUp({
           email,
-          displayName,
-          salt,
-          passwordHash,
-          createdAt: getISTDateStr(0)
-        };
-        saveAccounts(accounts);
+          password,
+          options: { data: { display_name: displayName } }
+        });
 
-        // Build initial data (optionally copy legacy data into this first account)
+        if (error) {
+          showAuthError(error.message);
+          return;
+        }
+
+        // If email confirmation is turned ON in Supabase, session will be null until verified
+        if (!data.session) {
+          showAuthError("Account created! Please check your email inbox to confirm your address, then sign in.");
+          authMode = "login";
+          authPrefillEmail = email;
+          return;
+        }
+
+        // Build initial data (optionally copy old browser data into the cloud)
         let initialData = createDefaultState();
         if (migrateBox && migrateBox.checked && hasUnmigratedLegacyData()) {
           try {
@@ -611,14 +611,9 @@
             console.error("Legacy migration failed:", migErr);
           }
         }
-        localStorage.setItem(getUserStorageKey(email), JSON.stringify(initialData));
 
-        activeUserEmail = email;
-        authPrefillEmail = "";
-        setActiveUserEmail(email);
-        resetSessionViewState();
-        enterAuthenticatedApp();
-        showToast(`Welcome, ${displayName}! Account created.`);
+        await enterAuthenticatedApp(data.user, initialData);
+        showToast(`Welcome, ${displayName}! Cloud account created.`);
       } catch (err) {
         showAuthError(`Could not create account: ${err.message}`);
       } finally {
@@ -629,6 +624,11 @@
     async function handleLoginSubmit(e) {
       e.preventDefault();
       showAuthError("");
+      if (!supabaseClient) {
+        showAuthError("Supabase library failed to load. Check your internet connection and refresh.");
+        return;
+      }
+
       const btn = document.getElementById("auth-submit-btn");
       const emailInput = document.getElementById("auth-email");
       const pwdInput = document.getElementById("auth-password");
@@ -636,26 +636,15 @@
       const email = (emailInput ? emailInput.value : "").trim().toLowerCase();
       const password = pwdInput ? pwdInput.value : "";
 
-      const accounts = getAccounts();
-      const acc = accounts[email];
-      if (!acc) {
-        showAuthError("No account found for this email on this browser. Tap Create Account to get started.");
-        return;
-      }
-
       if (btn) btn.disabled = true;
       try {
-        const ok = await verifyPassword(password, acc.salt, acc.passwordHash);
-        if (!ok) {
-          showAuthError("Incorrect app password. Please try again.");
+        const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
+        if (error) {
+          showAuthError(error.message);
           return;
         }
-        activeUserEmail = email;
-        authPrefillEmail = "";
-        setActiveUserEmail(email);
-        resetSessionViewState();
-        enterAuthenticatedApp();
-        showToast(`Welcome back, ${acc.displayName || email}!`);
+        await enterAuthenticatedApp(data.user);
+        showToast(`Welcome back, ${activeUserDisplayName || email}!`);
       } catch (err) {
         showAuthError(err.message || "Unable to sign in.");
       } finally {
@@ -663,20 +652,48 @@
       }
     }
 
-    function enterAuthenticatedApp() {
+    async function enterAuthenticatedApp(user, seedData = null) {
+      activeUserId = user.id;
+      activeUserEmail = (user.email || "").toLowerCase();
+      activeUserDisplayName =
+        (user.user_metadata && user.user_metadata.display_name) ||
+        activeUserEmail.split("@")[0];
+      setActiveUserEmail(activeUserEmail);
+
       const authScreen = document.getElementById("auth-screen");
       if (authScreen) authScreen.classList.add("hidden");
-      state = loadState(activeUserEmail);
+
+      resetSessionViewState();
+
+      if (seedData) {
+        state = seedData;
+        saveState();
+      } else {
+        const cloudData = await loadFromCloud(activeUserId);
+        if (cloudData) {
+          state = mergeLoadedState(cloudData);
+        } else {
+          state = loadState(activeUserEmail);
+          // Push local data to cloud so this user gets their first row
+          scheduleCloudSave();
+        }
+      }
+
       renderAccountUI();
       renderSidebar();
       renderCurrentTab();
     }
 
-    function logoutAccount() {
+    async function logoutAccount() {
       if (activeUserEmail) {
         saveState();
       }
+      if (supabaseClient) {
+        await supabaseClient.auth.signOut();
+      }
+      activeUserId = "";
       activeUserEmail = "";
+      activeUserDisplayName = "";
       setActiveUserEmail("");
       resetSessionViewState();
       const main = document.getElementById("main-content");
@@ -727,7 +744,7 @@
     }
 
     // =========================================================================
-    // 3. STATE MANAGEMENT, LOCAL STORAGE & UNDO STACK
+    // 3. STATE MANAGEMENT & UNDO STACK
     // =========================================================================
     function createDefaultState() {
       return {
@@ -1530,10 +1547,6 @@
     // =========================================================================
     // 11. SECTION 6: BRAIN DUMP / WORRY JAR (100% EPHEMERAL & PRIVATE)
     // =========================================================================
-    /**
-     * Brain Dump text is NEVER stored in state, localStorage, undoStack,
-     * search, or exports. Once dissolved, it is permanently erased from memory & DOM.
-     */
     function renderBrainDump() {
       return `
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
@@ -1542,7 +1555,7 @@
             <p class="text-xs sm:text-sm text-slate-400">Let out whatever is weighing on your mind. When you release it, it dissolves and is erased permanently.</p>
           </div>
           <span class="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-            🔒 Zero Storage · 100% Private
+            🔒 Zero Storage · Private
           </span>
         </section>
 
@@ -1562,7 +1575,7 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3">
               <p class="text-xs text-slate-500">
-                Released words are never stored in <code class="text-slate-400">localStorage</code>, exports, or Undo.
+                Released words are never stored in the cloud, <code class="text-slate-400">localStorage</code>, exports, or Undo.
               </p>
               <div class="flex flex-wrap items-center gap-2.5">
                 <button type="button" onclick="saveBrainDumpAsThought()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
@@ -2163,7 +2176,7 @@
     }
 
     // =========================================================================
-    // 17. SECTION 12: 100% FREE SMART ASSISTANT (NO API KEY NEEDED)
+    // 17. SECTION 12: FREE SMART ASSISTANT (NO API KEY NEEDED)
     // =========================================================================
     function renderAIAssistant() {
       const quickPrompts = [
@@ -2177,7 +2190,7 @@
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-base font-bold text-white">✨ SecondBrain Smart Assistant</h3>
-            <p class="text-xs text-slate-400">100% Free &amp; No API Key — answers SecondBrain summaries, math, definitions, Wikipedia knowledge, plus <code class="text-indigo-300">add task ...</code> &amp; <code class="text-indigo-300">add thought ...</code></p>
+            <p class="text-xs text-slate-400">Free &amp; No API Key — answers SecondBrain summaries, math, definitions, Wikipedia knowledge, plus <code class="text-indigo-300">add task ...</code> &amp; <code class="text-indigo-300">add thought ...</code></p>
           </div>
           <button onclick="clearAIChat()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Clear Chat</button>
         </section>
@@ -2752,21 +2765,27 @@
     }
 
     // =========================================================================
-    // 20. INITIALIZE APP
+    // 20. INITIALIZE APP (Check Supabase Session First)
     // =========================================================================
-    window.addEventListener("DOMContentLoaded", () => {
+    window.addEventListener("DOMContentLoaded", async () => {
       updateISTClock();
       setInterval(updateISTClock, 15000);
-      const accounts = getAccounts();
-      if (activeUserEmail && accounts[activeUserEmail]) {
-        enterAuthenticatedApp();
-      } else {
-        activeUserEmail = "";
-        setActiveUserEmail("");
-        authMode = Object.keys(accounts).length === 0 ? "register" : "login";
-        renderAccountUI();
-        renderAuthScreen();
+
+      if (supabaseClient) {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session && session.user) {
+          await enterAuthenticatedApp(session.user);
+          return;
+        }
       }
+
+      activeUserId = "";
+      activeUserEmail = "";
+      activeUserDisplayName = "";
+      setActiveUserEmail("");
+      authMode = "login";
+      renderAccountUI();
+      renderAuthScreen();
     });
   </script>
 </body>
