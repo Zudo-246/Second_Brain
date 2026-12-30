@@ -1,0 +1,2773 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SecondBrain — Personal Digital Journal & Productivity Hub</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+        },
+      },
+    };
+  </script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden">
+
+  <!-- Auth Screen (Multi-Account Login / Create Account) -->
+  <div id="auth-screen" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 overflow-y-auto hidden">
+    <!-- Rendered by JS -->
+  </div>
+
+  <!-- Mobile Sidebar Backdrop -->
+  <div id="sidebar-backdrop" class="fixed inset-0 bg-black/60 z-30 hidden md:hidden" onclick="toggleSidebar(false)"></div>
+
+  <!-- Sidebar Navigation -->
+  <aside id="sidebar" class="fixed md:sticky top-0 left-0 z-40 h-screen w-64 bg-slate-900 border-r border-slate-800 flex flex-col transform -translate-x-full md:translate-x-0 transition-transform duration-200 ease-in-out shrink-0">
+    <!-- Brand & IST Clock -->
+    <div class="p-5 border-b border-slate-800">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center font-bold text-white shadow-lg shadow-indigo-500/20">SB</div>
+          <div>
+            <h1 class="text-base font-bold tracking-tight text-white">SecondBrain</h1>
+            <p class="text-[11px] text-slate-400">Personal Knowledge Hub</p>
+          </div>
+        </div>
+        <button onclick="toggleSidebar(false)" class="md:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="Close menu">✕</button>
+      </div>
+      <div class="mt-4 px-3 py-2 rounded-xl bg-slate-950/80 border border-slate-800 flex items-center justify-between text-xs">
+        <span class="text-indigo-400 font-medium">IST</span>
+        <span id="ist-clock" class="text-slate-300 font-mono">Loading...</span>
+      </div>
+    </div>
+
+    <!-- Nav Links -->
+    <nav id="nav-links" class="flex-1 overflow-y-auto p-3 space-y-1 text-sm">
+      <!-- Rendered by JS -->
+    </nav>
+
+    <!-- Active Account Card -->
+    <div id="account-card" class="p-3 border-t border-slate-800 bg-slate-950/50">
+      <!-- Rendered by JS -->
+    </div>
+
+    <!-- Footer Info -->
+    <div class="p-4 border-t border-slate-800 text-xs text-slate-500 flex items-center justify-between">
+      <span>Auto-saved locally</span>
+      <span class="inline-flex items-center gap-1 text-emerald-400">
+        <span class="w-2 h-2 rounded-full bg-emerald-400"></span> Ready
+      </span>
+    </div>
+  </aside>
+
+  <!-- Main Content Wrapper -->
+  <div class="flex-1 flex flex-col min-w-0 min-h-screen">
+    <!-- Top Header Bar -->
+    <header class="sticky top-0 z-20 bg-slate-950/90 backdrop-blur border-b border-slate-800 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-3 min-w-0">
+        <button onclick="toggleSidebar(true)" class="md:hidden p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-white" aria-label="Open menu">
+          ☰
+        </button>
+        <div class="min-w-0">
+          <h2 id="page-title" class="text-lg sm:text-xl font-bold text-white truncate">Daily Dashboard</h2>
+          <p id="page-subtitle" class="text-xs text-slate-400 truncate">Today's snapshot in Indian Standard Time</p>
+        </div>
+      </div>
+
+      <!-- Persistent Undo Button -->
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="header-logout-btn" onclick="logoutAccount()" title="Log out / switch account ID" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200 transition hidden">
+          <span id="header-user-name" class="hidden sm:inline max-w-[110px] truncate">Account</span>
+          <span class="text-indigo-300 font-semibold">⇄</span>
+        </button>
+        <button id="undo-btn" onclick="undoLastDelete()" disabled class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200 transition disabled:opacity-40 disabled:cursor-not-allowed">
+          <span>↶ Undo Delete</span>
+          <span id="undo-count" class="px-1.5 py-0.5 rounded-md bg-indigo-600/30 text-indigo-300 text-xs font-semibold">0</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Dynamic Section Container -->
+    <main id="main-content" class="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto space-y-6">
+      <!-- Rendered by JS -->
+    </main>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- Hidden Textarea for iFrame-safe Clipboard Copy -->
+  <textarea id="clipboard-helper" class="fixed -left-[9999px] top-0 opacity-0" aria-hidden="true"></textarea>
+
+  <script>
+    // =========================================================================
+    // 1. CONSTANTS, STARTER DICTIONARY & NAVIGATION CONFIG
+    // =========================================================================
+    const STORAGE_KEY = "secondBrainData_v1";
+    const LEGACY_STORAGE_KEY = STORAGE_KEY;
+    const ACCOUNTS_KEY = "secondBrainAccounts_v1";
+    const ACTIVE_USER_KEY = "secondBrainActiveUser_v1";
+    const LEGACY_MIGRATED_KEY = "secondBrainLegacyMigrated_v1";
+    const MIN_PASSWORD_LENGTH = 4; // Adjust anytime if you want stricter passwords
+    const THOUGHT_CATEGORIES = ["General", "Coding", "Study", "Health", "Project", "Personal"];
+    const PRIORITIES = ["High", "Medium", "Low"];
+    const MOODS = ["Happy", "Calm", "Focused", "Motivated", "Neutral", "Tired", "Stressed", "Anxious"];
+    const PEOPLE_RELATIONS = ["Friend", "Family", "Teacher / Mentor", "Classmate", "Colleague", "Other"];
+    const RESOURCE_CATEGORIES = ["Book", "Video", "Article", "Course", "Podcast", "Other"];
+    const RESOURCE_STATUSES = ["To Read / Watch", "In Progress", "Completed"];
+
+    // Starter words for brand-new accounts / empty browsers
+    const STARTER_DICTIONARY = {
+      serendipity: "Finding something good or valuable by happy chance.",
+      resilience: "The ability to recover quickly from difficulties and keep going.",
+      ephemeral: "Lasting for only a very short time.",
+      curiosity: "A strong desire to learn, explore, or know something new.",
+      momentum: "The strength or force gained by continuous progress."
+    };
+
+    // Sidebar navigation items mapped to renderCurrentTab()
+    const NAV_ITEMS = [
+      { id: "dashboard", icon: "📊", label: "Daily Dashboard", subtitle: "Today's snapshot in Indian Standard Time" },
+      { id: "thoughts", icon: "💭", label: "Thoughts", subtitle: "Capture ideas, reflections, and lessons" },
+      { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage all tasks, priorities, and deadlines" },
+      { id: "tomorrow_tasks", icon: "🌙", label: "Tasks for Tomorrow", subtitle: "Plan tomorrow tonight and roll over tasks" },
+      { id: "checkins", icon: "🌤️", label: "Daily Check-In", subtitle: "Track your mood and energy levels" },
+      { id: "brain_dump", icon: "🫧", label: "Brain Dump", subtitle: "Private worry jar — zero storage" },
+      { id: "people", icon: "🤝", label: "People Who Matter", subtitle: "Appreciate friends, family, and mentors" },
+      { id: "habits", icon: "🔥", label: "Habits", subtitle: "Build consistency and track streaks" },
+      { id: "goals", icon: "🎯", label: "Goals & Milestones", subtitle: "Break big goals into actionable steps" },
+      { id: "resources", icon: "📚", label: "Resources", subtitle: "Books, videos, articles, and courses" },
+      { id: "dictionary", icon: "📖", label: "Word Vault", subtitle: "Your personal vocabulary dictionary" },
+      { id: "ai_assistant", icon: "✨", label: "Smart Assistant", subtitle: "Free offline + live web helper (no API key)" },
+      { id: "portfolio", icon: "💼", label: "Portfolio Builder", subtitle: "Showcase your profile, skills, and projects" },
+      { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Find anything and export backups" }
+    ];
+
+    let activeUserEmail = getActiveUserEmail();
+    let authMode = "login";
+    let authPrefillEmail = "";
+    let state = activeUserEmail ? loadState(activeUserEmail) : createDefaultState();
+    let activeTab = "dashboard";
+    let undoStack = [];
+    let thoughtFilter = "All";
+    let taskFilter = "all";
+    let resourceFilter = "All";
+    let dictSearchQuery = "";
+    let globalSearchQuery = "";
+    let peopleFilter = "all";
+    let aiLoading = false;
+    let isDissolvingDump = false;
+
+    // -------------------------------------------------------------------------
+    // Multi-Account Helpers (Isolated Storage per Email ID + Password Hashing)
+    // -------------------------------------------------------------------------
+    function getAccounts() {
+      try {
+        const raw = localStorage.getItem(ACCOUNTS_KEY);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw);
+        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+      } catch (err) {
+        console.error("Failed to read accounts:", err);
+        return {};
+      }
+    }
+
+    function saveAccounts(accounts) {
+      try {
+        localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+      } catch (err) {
+        console.error("Failed to save accounts:", err);
+        showToast("Storage full — could not save account info.", "error");
+      }
+    }
+
+    function getActiveUserEmail() {
+      try {
+        const raw = localStorage.getItem(ACTIVE_USER_KEY);
+        return raw ? raw.trim().toLowerCase() : "";
+      } catch (err) {
+        return "";
+      }
+    }
+
+    function setActiveUserEmail(email) {
+      try {
+        if (email) {
+          localStorage.setItem(ACTIVE_USER_KEY, email.trim().toLowerCase());
+        } else {
+          localStorage.removeItem(ACTIVE_USER_KEY);
+        }
+      } catch (err) {
+        console.error("Failed to update active user:", err);
+      }
+    }
+
+    function getUserStorageKey(email) {
+      return `${LEGACY_STORAGE_KEY}__user__${email.trim().toLowerCase()}`;
+    }
+
+    function isValidEmail(email) {
+      return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+    }
+
+    function hasUnmigratedLegacyData() {
+      try {
+        if (localStorage.getItem(LEGACY_MIGRATED_KEY) === "true") return false;
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        return Boolean(raw && raw.trim().length > 2);
+      } catch (err) {
+        return false;
+      }
+    }
+
+    function getLegacySummary() {
+      try {
+        const raw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        const words = parsed.dictionary && typeof parsed.dictionary === "object"
+          ? Object.keys(parsed.dictionary).length
+          : 0;
+        const tasks = Array.isArray(parsed.tasks) ? parsed.tasks.length : 0;
+        const thoughts = Array.isArray(parsed.thoughts) ? parsed.thoughts.length : 0;
+        return { words, tasks, thoughts };
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function generateSalt() {
+      const bytes = new Uint8Array(12);
+      if (window.crypto && typeof window.crypto.getRandomValues === "function") {
+        window.crypto.getRandomValues(bytes);
+      } else {
+        for (let i = 0; i < bytes.length; i++) {
+          bytes[i] = Math.floor(Math.random() * 256);
+        }
+      }
+      return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    /**
+     * Hashes salt+password using Web Crypto SHA-256 when available.
+     * Falls back to a deterministic multi-round JS hash on older webviews / file://
+     * so accounts always keep working on mobile phones.
+     */
+    async function computeHash(input, forceFallback = false) {
+      if (!forceFallback && window.isSecureContext && window.crypto && window.crypto.subtle) {
+        try {
+          const encoded = new TextEncoder().encode(input);
+          const digest = await window.crypto.subtle.digest("SHA-256", encoded);
+          const hex = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+          return `sha256:${hex}`;
+        } catch (err) {
+          // Fall back if Web Crypto is blocked by browser context
+        }
+      }
+      let h1 = 0x811c9dc5;
+      let h2 = 0x9e3779b9;
+      for (let round = 0; round < 500; round++) {
+        for (let i = 0; i < input.length; i++) {
+          const ch = input.charCodeAt(i);
+          h1 = Math.imul(h1 ^ (ch + round), 0x01000193) >>> 0;
+          h2 = Math.imul(h2 ^ (ch + h1), 0x85ebca6b) >>> 0;
+        }
+      }
+      return `local:${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+    }
+
+    async function hashPassword(password, salt) {
+      return computeHash(`${salt}:${password}`);
+    }
+
+    async function verifyPassword(password, salt, storedHash) {
+      const stored = String(storedHash || "");
+      if (stored.startsWith("sha256:") && !(window.isSecureContext && window.crypto && window.crypto.subtle)) {
+        throw new Error("Please open this account over HTTPS (or a modern browser) to verify its password.");
+      }
+      const useFallback = stored.startsWith("local:");
+      const candidate = await computeHash(`${salt}:${password}`, useFallback);
+      return candidate === stored;
+    }
+
+    function mergeLoadedState(parsed) {
+      const def = createDefaultState();
+      if (!parsed || typeof parsed !== "object") return def;
+      return {
+        counters: { ...def.counters, ...(parsed.counters || {}) },
+        thoughts: Array.isArray(parsed.thoughts) ? parsed.thoughts : [],
+        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+        checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+        habits: Array.isArray(parsed.habits) ? parsed.habits : [],
+        goals: Array.isArray(parsed.goals) ? parsed.goals : [],
+        resources: Array.isArray(parsed.resources) ? parsed.resources : [],
+        people: Array.isArray(parsed.people) ? parsed.people : [],
+        dictionary: { ...STARTER_DICTIONARY, ...(parsed.dictionary || {}) },
+        aiChat: Array.isArray(parsed.aiChat) ? parsed.aiChat : [],
+        portfolio: { ...def.portfolio, ...(parsed.portfolio || {}) }
+      };
+    }
+
+    function loadState(email = activeUserEmail) {
+      if (!email) return createDefaultState();
+      try {
+        const raw = localStorage.getItem(getUserStorageKey(email));
+        if (!raw) return createDefaultState();
+        return mergeLoadedState(JSON.parse(raw));
+      } catch (err) {
+        console.error("Failed to load state:", err);
+        return createDefaultState();
+      }
+    }
+
+    function saveState() {
+      if (!activeUserEmail) return;
+      try {
+        localStorage.setItem(getUserStorageKey(activeUserEmail), JSON.stringify(state));
+      } catch (err) {
+        console.error("Failed to save state:", err);
+        showToast("Storage full — consider exporting a JSON backup.", "error");
+      }
+    }
+
+    function resetSessionViewState() {
+      state = createDefaultState();
+      activeTab = "dashboard";
+      undoStack = [];
+      thoughtFilter = "All";
+      taskFilter = "all";
+      resourceFilter = "All";
+      dictSearchQuery = "";
+      globalSearchQuery = "";
+      peopleFilter = "all";
+      aiLoading = false;
+      isDissolvingDump = false;
+      updateUndoUI();
+    }
+
+    function renderAccountUI() {
+      const card = document.getElementById("account-card");
+      const headerBtn = document.getElementById("header-logout-btn");
+      const headerName = document.getElementById("header-user-name");
+      const accounts = getAccounts();
+      const acc = activeUserEmail ? accounts[activeUserEmail] : null;
+
+      if (!acc) {
+        if (card) card.innerHTML = "";
+        if (headerBtn) headerBtn.classList.add("hidden");
+        return;
+      }
+
+      const initial = (acc.displayName || acc.email || "U").trim().charAt(0).toUpperCase();
+      if (headerBtn) headerBtn.classList.remove("hidden");
+      if (headerName) headerName.textContent = acc.displayName || acc.email.split("@")[0];
+
+      if (card) {
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <div class="w-8 h-8 rounded-lg bg-indigo-600/25 border border-indigo-500/40 flex items-center justify-center text-xs font-bold text-indigo-300 shrink-0">
+                ${esc(initial)}
+              </div>
+              <div class="min-w-0">
+                <p class="text-xs font-semibold text-white truncate">${esc(acc.displayName || "User")}</p>
+                <p class="text-[10px] text-slate-400 truncate" title="${esc(acc.email)}">${esc(acc.email)}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onclick="logoutAccount()"
+              title="Log out / switch ID"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 shrink-0 transition"
+            >Log Out</button>
+          </div>
+        `;
+      }
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode === "register" ? "register" : "login";
+      renderAuthScreen();
+    }
+
+    function selectSavedAccount(email) {
+      authMode = "login";
+      authPrefillEmail = email || "";
+      renderAuthScreen();
+      const pwdInput = document.getElementById("auth-password");
+      if (pwdInput) pwdInput.focus();
+    }
+
+    function showAuthError(message) {
+      const box = document.getElementById("auth-error");
+      if (!box) return;
+      if (!message) {
+        box.textContent = "";
+        box.classList.add("hidden");
+        return;
+      }
+      box.textContent = message;
+      box.classList.remove("hidden");
+    }
+
+    function renderAuthScreen() {
+      const screen = document.getElementById("auth-screen");
+      if (!screen) return;
+
+      const accounts = getAccounts();
+      const savedList = Object.values(accounts).sort((a, b) => a.email.localeCompare(b.email));
+      const isRegister = authMode === "register";
+      const canMigrate = isRegister && hasUnmigratedLegacyData();
+      const legacyStats = canMigrate ? getLegacySummary() : null;
+
+      screen.classList.remove("hidden");
+      screen.innerHTML = `
+        <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 space-y-5 my-auto">
+          <!-- Brand Header -->
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-indigo-600 flex items-center justify-center font-bold text-white text-lg shadow-lg shadow-indigo-500/25">SB</div>
+            <div>
+              <h1 class="text-xl font-bold text-white tracking-tight">SecondBrain</h1>
+              <p class="text-xs text-slate-400">Each Email ID gets its own private data space</p>
+            </div>
+          </div>
+
+          <!-- Sign In / Create Account Switcher -->
+          <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
+            <button
+              type="button"
+              onclick="setAuthMode('login')"
+              class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${!isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}"
+            >Sign In</button>
+            <button
+              type="button"
+              onclick="setAuthMode('register')"
+              class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}"
+            >Create Account</button>
+          </div>
+
+          <!-- Inline Error Message -->
+          <div id="auth-error" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 font-medium"></div>
+
+          <!-- Auth Form -->
+          <form onsubmit="${isRegister ? "handleRegisterSubmit(event)" : "handleLoginSubmit(event)"}" class="space-y-3.5">
+            ${isRegister ? `
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Display Name</label>
+                <input id="auth-name" type="text" placeholder="e.g. Aarav" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+              </div>
+            ` : ""}
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Email / Gmail ID</label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                autocomplete="username"
+                value="${esc(authPrefillEmail)}"
+                placeholder="you@gmail.com"
+                class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">App Password ${isRegister ? `(min ${MIN_PASSWORD_LENGTH} characters)` : ""}</label>
+              <input
+                id="auth-password"
+                type="password"
+                required
+                autocomplete="${isRegister ? "new-password" : "current-password"}"
+                placeholder="${isRegister ? "Create a unique SecondBrain password" : "Enter your SecondBrain password"}"
+                class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+            </div>
+
+            ${isRegister ? `
+              <div>
+                <label class="block text-xs text-slate-400 mb-1">Confirm App Password</label>
+                <input
+                  id="auth-confirm"
+                  type="password"
+                  required
+                  autocomplete="new-password"
+                  placeholder="Re-enter your app password"
+                  class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+                />
+              </div>
+
+              <div class="px-3 py-2 rounded-xl bg-amber-950/35 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+                🔒 <strong>Safety tip:</strong> Do <strong>not</strong> enter your real Gmail password. Pick a separate password just for this browser app.
+              </div>
+
+              ${canMigrate ? `
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-950/40 border border-emerald-500/30 cursor-pointer">
+                  <input id="auth-migrate-legacy" type="checkbox" checked class="mt-0.5 w-4 h-4 accent-emerald-500 shrink-0" />
+                  <span class="text-xs text-emerald-200 leading-relaxed">
+                    <strong>Existing data found!</strong> Move your saved SecondBrain data into this account
+                    ${legacyStats ? `(${legacyStats.words} words, ${legacyStats.tasks} tasks, ${legacyStats.thoughts} thoughts)` : ""}.
+                  </span>
+                </label>
+              ` : ""}
+            ` : ""}
+
+            <button
+              id="auth-submit-btn"
+              type="submit"
+              class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition disabled:opacity-50"
+            >${isRegister ? "Create Account & Enter" : "Sign In"}</button>
+          </form>
+
+          ${!isRegister && savedList.length > 0 ? `
+            <div class="pt-3 border-t border-slate-800 space-y-2">
+              <p class="text-[11px] font-medium text-slate-400">Saved accounts on this browser (tap to fill):</p>
+              <div class="flex flex-wrap gap-1.5">
+                ${savedList.map(acc => `
+                  <button
+                    type="button"
+                    data-email="${esc(acc.email)}"
+                    onclick="selectSavedAccount(this.dataset.email)"
+                    class="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition truncate max-w-full"
+                  >${esc(acc.email)}</button>
+                `).join("")}
+              </div>
+            </div>
+          ` : ""}
+
+          <p class="text-[11px] text-slate-500 text-center leading-relaxed">
+            Accounts stay privately inside this browser. Export a <strong>.json backup</strong> to move your data to another phone or computer.
+          </p>
+        </div>
+      `;
+    }
+
+    async function handleRegisterSubmit(e) {
+      e.preventDefault();
+      showAuthError("");
+      const btn = document.getElementById("auth-submit-btn");
+      const nameInput = document.getElementById("auth-name");
+      const emailInput = document.getElementById("auth-email");
+      const pwdInput = document.getElementById("auth-password");
+      const confirmInput = document.getElementById("auth-confirm");
+      const migrateBox = document.getElementById("auth-migrate-legacy");
+
+      const email = (emailInput ? emailInput.value : "").trim().toLowerCase();
+      const displayName = (nameInput ? nameInput.value.trim() : "") || email.split("@")[0];
+      const password = pwdInput ? pwdInput.value : "";
+      const confirm = confirmInput ? confirmInput.value : "";
+
+      if (!isValidEmail(email)) {
+        showAuthError("Please enter a valid email address (for example: name@gmail.com).");
+        return;
+      }
+      if (password.length < MIN_PASSWORD_LENGTH) {
+        showAuthError(`App password must be at least ${MIN_PASSWORD_LENGTH} characters long.`);
+        return;
+      }
+      if (password !== confirm) {
+        showAuthError("Passwords do not match. Please re-enter them.");
+        return;
+      }
+
+      const accounts = getAccounts();
+      if (accounts[email]) {
+        showAuthError("An account with this email already exists on this browser. Switch to Sign In instead.");
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const salt = generateSalt();
+        const passwordHash = await hashPassword(password, salt);
+
+        accounts[email] = {
+          email,
+          displayName,
+          salt,
+          passwordHash,
+          createdAt: getISTDateStr(0)
+        };
+        saveAccounts(accounts);
+
+        // Build initial data (optionally copy legacy data into this first account)
+        let initialData = createDefaultState();
+        if (migrateBox && migrateBox.checked && hasUnmigratedLegacyData()) {
+          try {
+            const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+            if (legacyRaw) {
+              initialData = mergeLoadedState(JSON.parse(legacyRaw));
+              localStorage.setItem(LEGACY_MIGRATED_KEY, "true");
+            }
+          } catch (migErr) {
+            console.error("Legacy migration failed:", migErr);
+          }
+        }
+        localStorage.setItem(getUserStorageKey(email), JSON.stringify(initialData));
+
+        activeUserEmail = email;
+        authPrefillEmail = "";
+        setActiveUserEmail(email);
+        resetSessionViewState();
+        enterAuthenticatedApp();
+        showToast(`Welcome, ${displayName}! Account created.`);
+      } catch (err) {
+        showAuthError(`Could not create account: ${err.message}`);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function handleLoginSubmit(e) {
+      e.preventDefault();
+      showAuthError("");
+      const btn = document.getElementById("auth-submit-btn");
+      const emailInput = document.getElementById("auth-email");
+      const pwdInput = document.getElementById("auth-password");
+
+      const email = (emailInput ? emailInput.value : "").trim().toLowerCase();
+      const password = pwdInput ? pwdInput.value : "";
+
+      const accounts = getAccounts();
+      const acc = accounts[email];
+      if (!acc) {
+        showAuthError("No account found for this email on this browser. Tap Create Account to get started.");
+        return;
+      }
+
+      if (btn) btn.disabled = true;
+      try {
+        const ok = await verifyPassword(password, acc.salt, acc.passwordHash);
+        if (!ok) {
+          showAuthError("Incorrect app password. Please try again.");
+          return;
+        }
+        activeUserEmail = email;
+        authPrefillEmail = "";
+        setActiveUserEmail(email);
+        resetSessionViewState();
+        enterAuthenticatedApp();
+        showToast(`Welcome back, ${acc.displayName || email}!`);
+      } catch (err) {
+        showAuthError(err.message || "Unable to sign in.");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function enterAuthenticatedApp() {
+      const authScreen = document.getElementById("auth-screen");
+      if (authScreen) authScreen.classList.add("hidden");
+      state = loadState(activeUserEmail);
+      renderAccountUI();
+      renderSidebar();
+      renderCurrentTab();
+    }
+
+    function logoutAccount() {
+      if (activeUserEmail) {
+        saveState();
+      }
+      activeUserEmail = "";
+      setActiveUserEmail("");
+      resetSessionViewState();
+      const main = document.getElementById("main-content");
+      if (main) main.innerHTML = "";
+      toggleSidebar(false);
+      authMode = "login";
+      renderAccountUI();
+      renderAuthScreen();
+      showToast("Logged out safely.", "info");
+    }
+
+    // =========================================================================
+    // 2. INDIAN STANDARD TIME (IST) HELPERS
+    // =========================================================================
+    function getISTNow() {
+      const now = new Date();
+      const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+      return new Date(utcMs + 5.5 * 3600000);
+    }
+
+    function formatDateYYYYMMDD(dateObj) {
+      const y = dateObj.getFullYear();
+      const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+      const d = String(dateObj.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function getISTDateStr(offsetDays = 0) {
+      const d = getISTNow();
+      d.setDate(d.getDate() + offsetDays);
+      return formatDateYYYYMMDD(d);
+    }
+
+    function getISTTimeStr() {
+      const d = getISTNow();
+      let h = d.getHours();
+      const m = String(d.getMinutes()).padStart(2, "0");
+      const ampm = h >= 12 ? "PM" : "AM";
+      h = h % 12 || 12;
+      return `${h}:${m} ${ampm} IST`;
+    }
+
+    function updateISTClock() {
+      const el = document.getElementById("ist-clock");
+      if (el) {
+        el.textContent = `${getISTDateStr(0)} · ${getISTTimeStr()}`;
+      }
+    }
+
+    // =========================================================================
+    // 3. STATE MANAGEMENT, LOCAL STORAGE & UNDO STACK
+    // =========================================================================
+    function createDefaultState() {
+      return {
+        counters: {
+          thought: 1,
+          task: 1,
+          checkin: 1,
+          habit: 1,
+          goal: 1,
+          resource: 1,
+          person: 1
+        },
+        thoughts: [],   // { id, text, category, date, timestamp }
+        tasks: [],      // { id, title, priority, date, done }
+        checkins: [],   // { id, mood, energy, date, timestamp }
+        habits: [],     // { id, name, completedDates: [] }
+        goals: [],      // { id, title, milestones: [{ title, done }] }
+        resources: [],  // { id, title, author, source, category, status }
+        people: [],     // { id, name, relation, specialDate, note, thanked, addedDate }
+        dictionary: { ...STARTER_DICTIONARY },
+        aiChat: [],     // { role: "user" | "model", text, timestamp }
+        portfolio: {
+          name: "",
+          headline: "",
+          bio: "",
+          skills: [],
+          projects: []  // { title, description, link }
+        }
+      };
+    }
+
+    function pushUndo(type, item, meta = null) {
+      undoStack.push({ type, item, meta });
+      if (undoStack.length > 30) undoStack.shift();
+      updateUndoUI();
+    }
+
+    function updateUndoUI() {
+      const btn = document.getElementById("undo-btn");
+      const count = document.getElementById("undo-count");
+      if (count) count.textContent = String(undoStack.length);
+      if (btn) btn.disabled = undoStack.length === 0;
+    }
+
+    function undoLastDelete() {
+      if (undoStack.length === 0) return;
+      const record = undoStack.pop();
+      if (record.type === "thought") {
+        state.thoughts.push(record.item);
+        showToast(`Restored thought [${record.item.id}]`);
+      } else if (record.type === "task") {
+        state.tasks.push(record.item);
+        showToast(`Restored task [${record.item.id}]`);
+      } else if (record.type === "checkin") {
+        state.checkins.push(record.item);
+        showToast(`Restored check-in [${record.item.id}]`);
+      } else if (record.type === "habit") {
+        state.habits.push(record.item);
+        showToast(`Restored habit [${record.item.id}]`);
+      } else if (record.type === "goal") {
+        state.goals.push(record.item);
+        showToast(`Restored goal [${record.item.id}]`);
+      } else if (record.type === "goal_step") {
+        const goal = state.goals.find(g => g.id === record.meta.goalId);
+        if (goal) {
+          const insertIdx = Math.min(record.meta.stepIndex, goal.milestones.length);
+          goal.milestones.splice(insertIdx, 0, record.item);
+          showToast(`Restored step "${record.item.title}" to [${goal.id}]`);
+        } else {
+          showToast("Parent goal no longer exists.", "info");
+        }
+      } else if (record.type === "resource") {
+        state.resources.push(record.item);
+        showToast(`Restored resource [${record.item.id}]`);
+      } else if (record.type === "person") {
+        state.people.push(record.item);
+        showToast(`Restored note for ${record.item.name} [${record.item.id}]`);
+      } else if (record.type === "dictionary") {
+        state.dictionary[record.item.word] = record.item.meaning;
+        showToast(`Restored word "${record.item.word}"`);
+      }
+      saveState();
+      updateUndoUI();
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 4. UI UTILITIES (ESCAPE HTML, TOASTS, SIDEBAR, CLIPBOARD, DOWNLOAD)
+    // =========================================================================
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function showToast(message, type = "success") {
+      const container = document.getElementById("toast-container");
+      if (!container) return;
+      const colors = {
+        success: "bg-emerald-950/95 border-emerald-500/40 text-emerald-200",
+        error: "bg-rose-950/95 border-rose-500/40 text-rose-200",
+        info: "bg-slate-900/95 border-indigo-500/40 text-indigo-200"
+      };
+      const toast = document.createElement("div");
+      toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-xl text-xs sm:text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = "0";
+        toast.style.transform = "translateY(8px)";
+        setTimeout(() => toast.remove(), 300);
+      }, 2800);
+    }
+
+    function toggleSidebar(open) {
+      const sidebar = document.getElementById("sidebar");
+      const backdrop = document.getElementById("sidebar-backdrop");
+      if (!sidebar || !backdrop) return;
+      if (open) {
+        sidebar.classList.remove("-translate-x-full");
+        backdrop.classList.remove("hidden");
+      } else {
+        sidebar.classList.add("-translate-x-full");
+        backdrop.classList.add("hidden");
+      }
+    }
+
+    function copyTextToClipboard(text) {
+      try {
+        const helper = document.getElementById("clipboard-helper");
+        helper.value = text;
+        helper.select();
+        document.execCommand("copy");
+        showToast("Copied to clipboard!");
+      } catch (err) {
+        showToast("Unable to copy text.", "error");
+      }
+    }
+
+    function downloadTextFile(filename, content, mimeType = "text/plain;charset=utf-8") {
+      try {
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast(`Downloaded ${filename}`);
+      } catch (err) {
+        showToast("Download failed.", "error");
+      }
+    }
+
+    function priorityBadge(priority) {
+      const map = {
+        High: "bg-rose-500/15 text-rose-300 border-rose-500/30",
+        Medium: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+        Low: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+      };
+      return `<span class="px-2 py-0.5 rounded-md border text-[11px] font-semibold ${map[priority] || map.Medium}">${esc(priority)}</span>`;
+    }
+
+    function calculateStreak(completedDates) {
+      if (!Array.isArray(completedDates) || completedDates.length === 0) return 0;
+      const set = new Set(completedDates);
+      let streak = 0;
+      let offset = set.has(getISTDateStr(0)) ? 0 : -1;
+      while (set.has(getISTDateStr(offset))) {
+        streak++;
+        offset--;
+      }
+      return streak;
+    }
+
+    // =========================================================================
+    // 5. NAVIGATION & ROUTER
+    // =========================================================================
+    function renderSidebar() {
+      const nav = document.getElementById("nav-links");
+      if (!nav) return;
+      nav.innerHTML = NAV_ITEMS.map(item => {
+        const active = item.id === activeTab;
+        return `
+          <button
+            onclick="switchTab('${item.id}')"
+            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left font-medium transition ${
+              active
+                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
+                : "text-slate-300 hover:bg-slate-800 hover:text-white"
+            }"
+          >
+            <span class="text-base leading-none">${item.icon}</span>
+            <span class="truncate">${esc(item.label)}</span>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function switchTab(tabId) {
+      activeTab = tabId;
+      toggleSidebar(false);
+      renderSidebar();
+      renderCurrentTab();
+    }
+
+    function renderCurrentTab() {
+      const meta = NAV_ITEMS.find(n => n.id === activeTab) || NAV_ITEMS[0];
+      const titleEl = document.getElementById("page-title");
+      const subEl = document.getElementById("page-subtitle");
+      const main = document.getElementById("main-content");
+      if (titleEl) titleEl.textContent = `${meta.icon} ${meta.label}`;
+      if (subEl) subEl.textContent = meta.subtitle;
+      if (!main) return;
+
+      switch (activeTab) {
+        case "dashboard": main.innerHTML = renderDashboard(); break;
+        case "thoughts": main.innerHTML = renderThoughts(); break;
+        case "tasks": main.innerHTML = renderTasks(); break;
+        case "tomorrow_tasks": main.innerHTML = renderTomorrowTasks(); break;
+        case "checkins": main.innerHTML = renderCheckins(); break;
+        case "brain_dump": main.innerHTML = renderBrainDump(); break;
+        case "people": main.innerHTML = renderPeople(); break;
+        case "habits": main.innerHTML = renderHabits(); break;
+        case "goals": main.innerHTML = renderGoals(); break;
+        case "resources": main.innerHTML = renderResources(); break;
+        case "dictionary": main.innerHTML = renderDictionary(); break;
+        case "ai_assistant": main.innerHTML = renderAIAssistant(); break;
+        case "portfolio": main.innerHTML = renderPortfolio(); break;
+        case "search_export": main.innerHTML = renderSearchExport(); break;
+        default: main.innerHTML = renderDashboard();
+      }
+      updateUndoUI();
+    }
+
+    // =========================================================================
+    // 6. SECTION 1: DAILY DASHBOARD
+    // =========================================================================
+    function renderDashboard() {
+      const today = getISTDateStr(0);
+      const overdueTasks = state.tasks.filter(t => !t.done && t.date < today).sort((a, b) => a.date.localeCompare(b.date));
+      const todayTasks = state.tasks.filter(t => t.date === today);
+      const upcomingTasks = state.tasks.filter(t => !t.done && t.date > today).sort((a, b) => a.date.localeCompare(b.date));
+      const todayCheckin = [...state.checkins].reverse().find(c => c.date === today);
+      const todayThoughts = state.thoughts.filter(th => th.date === today).slice().reverse();
+      const habitsDoneToday = state.habits.filter(h => h.completedDates.includes(today)).length;
+
+      return `
+        <!-- Top Action Strip -->
+        <section class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
+          <div>
+            <p class="text-xs text-indigo-400 font-semibold uppercase tracking-wider">Today · ${esc(today)} (IST)</p>
+            <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">Your Daily Command Center</h3>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button onclick="exportDailyDashboardTxt('${today}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
+              📄 Export Today's Dashboard (.txt)
+            </button>
+            <button onclick="switchTab('tomorrow_tasks')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+              🌙 Plan Tomorrow
+            </button>
+          </div>
+        </section>
+
+        <!-- Summary KPI Cards -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Overdue Tasks</p>
+            <p class="text-2xl font-bold mt-1 ${overdueTasks.length ? "text-rose-400" : "text-emerald-400"}">${overdueTasks.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Today's Tasks</p>
+            <p class="text-2xl font-bold text-white mt-1">${todayTasks.filter(t => t.done).length}/${todayTasks.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Habits Today</p>
+            <p class="text-2xl font-bold text-indigo-400 mt-1">${habitsDoneToday}/${state.habits.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Today's Thoughts</p>
+            <p class="text-2xl font-bold text-amber-300 mt-1">${todayThoughts.length}</p>
+          </div>
+        </section>
+
+        <!-- Main Grid -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          <!-- Overdue & Today's Tasks -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-white">✅ Today's &amp; Overdue Tasks</h3>
+              <button onclick="switchTab('tasks')" class="text-xs text-indigo-400 hover:text-indigo-300">Manage →</button>
+            </div>
+
+            ${overdueTasks.length > 0 ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-rose-400 uppercase tracking-wide">Overdue (${overdueTasks.length})</p>
+                ${overdueTasks.map(t => `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-rose-950/30 border border-rose-500/30">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
+                      <p class="text-[11px] text-rose-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      ${priorityBadge(t.priority)}
+                      <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">✓ Done</button>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+
+            <div class="space-y-2">
+              <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Today (${todayTasks.length})</p>
+              ${todayTasks.length === 0 ? `
+                <p class="text-sm text-slate-500 py-2">No tasks scheduled for today.</p>
+              ` : todayTasks.map(t => `
+                <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</p>
+                    <p class="text-[11px] text-slate-500">[${esc(t.id)}]</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    ${priorityBadge(t.priority)}
+                    <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
+                      ${t.done ? "Undo" : "✓ Done"}
+                    </button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <!-- All Upcoming Tasks (No Date Limit + Early Check-Off) -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-white">📅 All Upcoming Tasks (${upcomingTasks.length})</h3>
+              <button onclick="switchTab('tomorrow_tasks')" class="text-xs text-indigo-400 hover:text-indigo-300">Tomorrow →</button>
+            </div>
+            ${upcomingTasks.length === 0 ? `
+              <p class="text-sm text-slate-500">No upcoming tasks scheduled yet.</p>
+            ` : `
+              <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+                ${upcomingTasks.map(t => `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
+                      <p class="text-[11px] text-indigo-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
+                    </div>
+                    <div class="flex items-center gap-2 shrink-0">
+                      ${priorityBadge(t.priority)}
+                      <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">✓ Done</button>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </div>
+
+          <!-- Today's Check-In & Habits -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-white">🌤️ Check-In &amp; 🔥 Habits</h3>
+              <button onclick="switchTab('habits')" class="text-xs text-indigo-400 hover:text-indigo-300">All Habits →</button>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              ${todayCheckin ? `
+                <p class="text-xs text-slate-400">Today's Mood &amp; Energy (${esc(todayCheckin.timestamp)})</p>
+                <p class="text-sm font-semibold text-white mt-1">Mood: <span class="text-indigo-300">${esc(todayCheckin.mood)}</span> · Energy: <span class="text-emerald-300">${todayCheckin.energy}/10</span></p>
+              ` : `
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-sm text-slate-400">No check-in logged today yet.</p>
+                  <button onclick="switchTab('checkins')" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">Log Now</button>
+                </div>
+              `}
+            </div>
+            <div class="space-y-2">
+              ${state.habits.length === 0 ? `
+                <p class="text-sm text-slate-500">No habits added yet.</p>
+              ` : state.habits.map(h => {
+                const done = h.completedDates.includes(today);
+                const streak = calculateStreak(h.completedDates);
+                return `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(h.name)}</p>
+                      <p class="text-[11px] text-amber-300">🔥 ${streak} day streak</p>
+                    </div>
+                    <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${done ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
+                      ${done ? "✓ Done" : "Mark Done"}
+                    </button>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <!-- Active Goals Snapshot -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <h3 class="font-bold text-white">🎯 Goals Progress</h3>
+              <button onclick="switchTab('goals')" class="text-xs text-indigo-400 hover:text-indigo-300">Manage →</button>
+            </div>
+            ${state.goals.length === 0 ? `
+              <p class="text-sm text-slate-500">No goals created yet.</p>
+            ` : `
+              <div class="space-y-3">
+                ${state.goals.slice(0, 4).map(g => {
+                  const total = g.milestones.length;
+                  const done = g.milestones.filter(m => m.done).length;
+                  const pct = total ? Math.round((done / total) * 100) : 0;
+                  return `
+                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <div class="flex items-center justify-between gap-2 text-sm">
+                        <span class="font-medium text-white truncate">${esc(g.title)}</span>
+                        <span class="text-xs font-semibold text-indigo-300 shrink-0">${pct}% (${done}/${total})</span>
+                      </div>
+                      <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full bg-indigo-500 rounded-full transition-all" style="width:${pct}%"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
+          </div>
+        </section>
+
+        <!-- Dedicated Full-Width Today's Thoughts Card -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-white">💭 Today's Thoughts (${todayThoughts.length})</h3>
+            <button onclick="switchTab('thoughts')" class="text-xs text-indigo-400 hover:text-indigo-300">+ Add Thought →</button>
+          </div>
+          ${todayThoughts.length === 0 ? `
+            <p class="text-sm text-slate-500">No thoughts recorded today yet. Capture an idea or reflection!</p>
+          ` : `
+            <div class="space-y-2.5">
+              ${todayThoughts.map(th => `
+                <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="font-mono text-indigo-400">[${esc(th.id)}]</span>
+                    <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(th.category)}</span>
+                    <span class="text-slate-500">${esc(th.timestamp)}</span>
+                  </div>
+                  <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </section>
+      `;
+    }
+
+    // =========================================================================
+    // 7. SECTION 2: THOUGHTS
+    // =========================================================================
+    function renderThoughts() {
+      const filtered = state.thoughts
+        .filter(t => thoughtFilter === "All" || t.category === thoughtFilter)
+        .slice()
+        .reverse();
+
+      return `
+        <form onsubmit="addThought(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">💭 Capture a New Thought</h3>
+          <textarea id="thought-text" rows="3" required placeholder="Write an idea, reflection, or lesson learned..." class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"></textarea>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <select id="thought-category" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+              ${THOUGHT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+            </select>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Thought</button>
+          </div>
+        </form>
+
+        <div class="flex flex-wrap gap-2">
+          ${["All", ...THOUGHT_CATEGORIES].map(cat => `
+            <button onclick="thoughtFilter='${cat}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${thoughtFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
+              ${esc(cat)}
+            </button>
+          `).join("")}
+        </div>
+
+        <section class="space-y-3">
+          ${filtered.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No thoughts found in this category.</div>
+          ` : filtered.map(th => `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div class="space-y-1.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-mono text-indigo-400">[${esc(th.id)}]</span>
+                  <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(th.category)}</span>
+                  <span class="text-slate-500">${esc(th.date)} · ${esc(th.timestamp)}</span>
+                </div>
+                <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
+              </div>
+              <button onclick="deleteThought('${th.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0 self-start">Delete</button>
+            </div>
+          `).join("")}
+        </section>
+      `;
+    }
+
+    function addThought(e) {
+      e.preventDefault();
+      const text = document.getElementById("thought-text").value.trim();
+      if (!text) return;
+      const category = document.getElementById("thought-category").value;
+      const id = `T${state.counters.thought++}`;
+      state.thoughts.push({
+        id,
+        text,
+        category,
+        date: getISTDateStr(0),
+        timestamp: getISTTimeStr()
+      });
+      saveState();
+      showToast(`Saved thought [${id}]`);
+      renderCurrentTab();
+    }
+
+    function deleteThought(id) {
+      const idx = state.thoughts.findIndex(t => t.id === id);
+      if (idx === -1) return;
+      const [removed] = state.thoughts.splice(idx, 1);
+      pushUndo("thought", removed);
+      saveState();
+      showToast(`Deleted thought [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 8. SECTION 3: TASKS
+    // =========================================================================
+    function renderTasks() {
+      const today = getISTDateStr(0);
+      let filtered = [...state.tasks];
+      if (taskFilter === "pending") filtered = filtered.filter(t => !t.done);
+      else if (taskFilter === "done") filtered = filtered.filter(t => t.done);
+      else if (taskFilter === "overdue") filtered = filtered.filter(t => !t.done && t.date < today);
+      filtered.sort((a, b) => Number(a.done) - Number(b.done) || a.date.localeCompare(b.date));
+
+      return `
+        <form onsubmit="addTask(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">✅ Add a New Task</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <input id="task-title" type="text" required placeholder="What needs to get done?" class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <select id="task-priority" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+              ${PRIORITIES.map(p => `<option value="${p}" ${p === "Medium" ? "selected" : ""}>${p} Priority</option>`).join("")}
+            </select>
+            <input id="task-date" type="date" value="${today}" required class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200" />
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Task</button>
+        </form>
+
+        <div class="flex flex-wrap gap-2">
+          ${[
+            ["all", `All (${state.tasks.length})`],
+            ["pending", `Pending (${state.tasks.filter(t => !t.done).length})`],
+            ["overdue", `Overdue (${state.tasks.filter(t => !t.done && t.date < today).length})`],
+            ["done", `Completed (${state.tasks.filter(t => t.done).length})`]
+          ].map(([key, label]) => `
+            <button onclick="taskFilter='${key}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${taskFilter === key ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
+              ${label}
+            </button>
+          `).join("")}
+        </div>
+
+        <section class="space-y-2.5">
+          ${filtered.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No tasks in this view.</div>
+          ` : filtered.map(t => {
+            const isOverdue = !t.done && t.date < today;
+            return `
+              <div class="bg-slate-900 border ${isOverdue ? "border-rose-500/40" : "border-slate-800"} rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="font-mono text-xs text-indigo-400">[${esc(t.id)}]</span>
+                    <span class="text-sm font-semibold ${t.done ? "line-through text-slate-500" : "text-white"} break-words">${esc(t.title)}</span>
+                    ${priorityBadge(t.priority)}
+                  </div>
+                  <p class="text-xs mt-1 ${isOverdue ? "text-rose-400 font-medium" : "text-slate-400"}">Due: ${esc(t.date)}${isOverdue ? " (Overdue)" : ""}</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
+                    ${t.done ? "Mark Pending" : "✓ Done"}
+                  </button>
+                  <button onclick="deleteTask('${t.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </section>
+      `;
+    }
+
+    function addTask(e) {
+      e.preventDefault();
+      const title = document.getElementById("task-title").value.trim();
+      if (!title) return;
+      const priority = document.getElementById("task-priority").value;
+      const date = document.getElementById("task-date").value || getISTDateStr(0);
+      const id = `K${state.counters.task++}`;
+      state.tasks.push({ id, title, priority, date, done: false });
+      saveState();
+      showToast(`Added task [${id}]`);
+      renderCurrentTab();
+    }
+
+    function toggleTaskDone(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.done = !t.done;
+      saveState();
+      showToast(t.done ? `Completed task [${id}]!` : `Reopened task [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    function deleteTask(id) {
+      const idx = state.tasks.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = state.tasks.splice(idx, 1);
+      pushUndo("task", removed);
+      saveState();
+      showToast(`Deleted task [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 9. SECTION 4: TASKS FOR TOMORROW
+    // =========================================================================
+    function renderTomorrowTasks() {
+      const today = getISTDateStr(0);
+      const tomorrow = getISTDateStr(1);
+      const tomorrowList = state.tasks
+        .filter(t => t.date === tomorrow)
+        .sort((a, b) => Number(a.done) - Number(b.done));
+      const todayPending = state.tasks.filter(t => !t.done && t.date === today);
+
+      return `
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-white">🌙 Plan Tomorrow Tonight</h3>
+            <p class="text-xs sm:text-sm text-slate-400">Everything you add here is automatically scheduled for <span class="text-indigo-300 font-semibold">${esc(tomorrow)} (IST)</span>.</p>
+          </div>
+          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
+            ${tomorrowList.length} Planned
+          </span>
+        </section>
+
+        <form onsubmit="addTomorrowTask(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white text-sm sm:text-base">➕ Add Task for Tomorrow (${esc(tomorrow)})</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input id="tomorrow-task-title" type="text" required placeholder="What will make tomorrow a win?" class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <select id="tomorrow-task-priority" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+              ${PRIORITIES.map(p => `<option value="${p}" ${p === "Medium" ? "selected" : ""}>${p} Priority</option>`).join("")}
+            </select>
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add to Tomorrow</button>
+        </form>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">📋 Tomorrow's Lineup (${tomorrowList.length})</h3>
+          ${tomorrowList.length === 0 ? `
+            <p class="text-sm text-slate-500">Nothing planned for tomorrow yet. Add 2–3 clear priorities above!</p>
+          ` : tomorrowList.map(t => `
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="font-mono text-xs text-indigo-400">[${esc(t.id)}]</span>
+                <span class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} break-words">${esc(t.title)}</span>
+                ${priorityBadge(t.priority)}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
+                  ${t.done ? "Undo" : "✓ Done Early"}
+                </button>
+                <button onclick="deleteTask('${t.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              </div>
+            </div>
+          `).join("")}
+        </section>
+
+        ${todayPending.length > 0 ? `
+          <section class="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
+            <div>
+              <h3 class="font-bold text-amber-300">⏭️ Unfinished Tasks from Today (${todayPending.length})</h3>
+              <p class="text-xs text-slate-400">Move any remaining task from today straight into tomorrow's plan.</p>
+            </div>
+            <div class="space-y-2">
+              ${todayPending.map(t => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm text-white truncate">${esc(t.title)}</p>
+                    <p class="text-[11px] text-slate-500">[${esc(t.id)}] · ${esc(t.priority)} Priority</p>
+                  </div>
+                  <button onclick="moveTaskToTomorrow('${t.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-xs font-semibold shrink-0">
+                    Move to Tomorrow →
+                  </button>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        ` : ""}
+      `;
+    }
+
+    function addTomorrowTask(e) {
+      e.preventDefault();
+      const title = document.getElementById("tomorrow-task-title").value.trim();
+      if (!title) return;
+      const priority = document.getElementById("tomorrow-task-priority").value;
+      const tomorrow = getISTDateStr(1);
+      const id = `K${state.counters.task++}`;
+      state.tasks.push({ id, title, priority, date: tomorrow, done: false });
+      saveState();
+      showToast(`Scheduled [${id}] for tomorrow (${tomorrow})`);
+      renderCurrentTab();
+    }
+
+    function moveTaskToTomorrow(id) {
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      const tomorrow = getISTDateStr(1);
+      t.date = tomorrow;
+      saveState();
+      showToast(`Moved [${id}] to tomorrow (${tomorrow})`);
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 10. SECTION 5: DAILY CHECK-INS
+    // =========================================================================
+    function renderCheckins() {
+      const list = state.checkins.slice().reverse();
+      return `
+        <form onsubmit="addCheckin(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <h3 class="font-bold text-white">🌤️ Log Today's Check-In</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label class="block text-xs text-slate-400 mb-1.5">How are you feeling?</label>
+              <select id="checkin-mood" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                ${MOODS.map(m => `<option value="${m}">${m}</option>`).join("")}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1.5">Energy Level: <span id="energy-val" class="text-indigo-400 font-bold">7</span>/10</label>
+              <input id="checkin-energy" type="range" min="1" max="10" value="7" oninput="document.getElementById('energy-val').textContent=this.value" class="w-full accent-indigo-500 mt-2" />
+            </div>
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Check-In</button>
+        </form>
+
+        <section class="space-y-2.5">
+          ${list.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No check-ins logged yet.</div>
+          ` : list.map(c => `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-semibold text-white">Mood: <span class="text-indigo-300">${esc(c.mood)}</span> · Energy: <span class="text-emerald-300">${c.energy}/10</span></p>
+                <p class="text-xs text-slate-500 mt-0.5">[${esc(c.id)}] · ${esc(c.date)} · ${esc(c.timestamp)}</p>
+              </div>
+              <button onclick="deleteCheckin('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+            </div>
+          `).join("")}
+        </section>
+      `;
+    }
+
+    function addCheckin(e) {
+      e.preventDefault();
+      const mood = document.getElementById("checkin-mood").value;
+      const energy = Number(document.getElementById("checkin-energy").value);
+      const id = `C${state.counters.checkin++}`;
+      state.checkins.push({
+        id,
+        mood,
+        energy,
+        date: getISTDateStr(0),
+        timestamp: getISTTimeStr()
+      });
+      saveState();
+      showToast(`Logged check-in [${id}]`);
+      renderCurrentTab();
+    }
+
+    function deleteCheckin(id) {
+      const idx = state.checkins.findIndex(c => c.id === id);
+      if (idx === -1) return;
+      const [removed] = state.checkins.splice(idx, 1);
+      pushUndo("checkin", removed);
+      saveState();
+      showToast(`Deleted check-in [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 11. SECTION 6: BRAIN DUMP / WORRY JAR (100% EPHEMERAL & PRIVATE)
+    // =========================================================================
+    /**
+     * Brain Dump text is NEVER stored in state, localStorage, undoStack,
+     * search, or exports. Once dissolved, it is permanently erased from memory & DOM.
+     */
+    function renderBrainDump() {
+      return `
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-white">🫧 Brain Dump &amp; Worry Jar</h3>
+            <p class="text-xs sm:text-sm text-slate-400">Let out whatever is weighing on your mind. When you release it, it dissolves and is erased permanently.</p>
+          </div>
+          <span class="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+            🔒 Zero Storage · 100% Private
+          </span>
+        </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div id="brain-dump-stage" class="hidden min-h-[160px] flex items-center justify-center p-6 rounded-2xl bg-slate-950 border border-indigo-500/20 overflow-hidden"></div>
+
+          <div id="brain-dump-editor" class="space-y-4">
+            <textarea
+              id="brain-dump-input"
+              rows="6"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              placeholder="Write anything stressing you out, annoying you, or cluttering your head right now... Nothing typed here is ever saved."
+              class="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-sm sm:text-base text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-y"
+            ></textarea>
+
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="text-xs text-slate-500">
+                Released words are never stored in <code class="text-slate-400">localStorage</code>, exports, or Undo.
+              </p>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button type="button" onclick="saveBrainDumpAsThought()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+                  💭 Save as Thought Instead
+                </button>
+                <button type="button" onclick="releaseBrainDump()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-indigo-600/25 transition">
+                  🫧 Release &amp; Dissolve
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div id="brain-dump-released-msg" class="hidden p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-center space-y-1">
+            <p class="text-sm font-semibold text-emerald-300">✨ Released and permanently erased.</p>
+            <p class="text-xs text-slate-400">Those words are gone for good — take a deep breath.</p>
+          </div>
+        </section>
+      `;
+    }
+
+    function releaseBrainDump() {
+      if (isDissolvingDump) return;
+      const input = document.getElementById("brain-dump-input");
+      const editor = document.getElementById("brain-dump-editor");
+      const stage = document.getElementById("brain-dump-stage");
+      const releasedMsg = document.getElementById("brain-dump-released-msg");
+      if (!input || !editor || !stage) return;
+
+      const text = input.value.trim();
+      if (!text) {
+        showToast("Write something first before releasing.", "info");
+        return;
+      }
+
+      isDissolvingDump = true;
+      input.value = "";
+      if (releasedMsg) releasedMsg.classList.add("hidden");
+      editor.classList.add("hidden");
+
+      stage.classList.remove("hidden");
+      stage.innerHTML = `
+        <p id="dissolve-text" class="text-sm sm:text-base text-indigo-200/90 text-center whitespace-pre-wrap break-words max-w-xl transition-all duration-1000 ease-out opacity-100 blur-0 translate-y-0 scale-100">
+          ${esc(text)}
+        </p>
+      `;
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const el = document.getElementById("dissolve-text");
+          if (el) {
+            el.classList.remove("opacity-100", "blur-0", "translate-y-0", "scale-100");
+            el.classList.add("opacity-0", "blur-md", "-translate-y-6", "scale-95");
+          }
+        });
+      });
+
+      setTimeout(() => {
+        stage.innerHTML = "";
+        stage.classList.add("hidden");
+        editor.classList.remove("hidden");
+        if (releasedMsg) releasedMsg.classList.remove("hidden");
+        isDissolvingDump = false;
+        showToast("Released & permanently erased.");
+      }, 1150);
+    }
+
+    function saveBrainDumpAsThought() {
+      const input = document.getElementById("brain-dump-input");
+      if (!input) return;
+      const text = input.value.trim();
+      if (!text) {
+        showToast("Write something first to save as a Thought.", "info");
+        return;
+      }
+      const id = `T${state.counters.thought++}`;
+      state.thoughts.push({
+        id,
+        text,
+        category: "Personal",
+        date: getISTDateStr(0),
+        timestamp: getISTTimeStr()
+      });
+      input.value = "";
+      saveState();
+      showToast(`Saved as Personal Thought [${id}]`);
+    }
+
+    // =========================================================================
+    // 12. SECTION 7: PEOPLE WHO MATTER
+    // =========================================================================
+    function renderPeople() {
+      let filtered = [...state.people];
+      if (peopleFilter === "pending") filtered = filtered.filter(p => !p.thanked);
+      else if (peopleFilter === "thanked") filtered = filtered.filter(p => p.thanked);
+
+      filtered.sort((a, b) => Number(a.thanked) - Number(b.thanked) || b.addedDate.localeCompare(a.addedDate));
+
+      return `
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-white">🤝 People Who Matter</h3>
+            <p class="text-xs sm:text-sm text-slate-400">Remember friends, family, or teachers who helped you, upcoming birthdays, and little ways to show appreciation.</p>
+          </div>
+          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
+            ${state.people.length} Saved
+          </span>
+        </section>
+
+        <form onsubmit="addPersonNote(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white text-sm sm:text-base">💛 Add Someone You Appreciate</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input id="person-name" type="text" required placeholder="Name (e.g. Aarav, Mom, Sharma Sir)..." class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <select id="person-relation" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+              ${PEOPLE_RELATIONS.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join("")}
+            </select>
+            <input id="person-date" type="date" title="Birthday or special date (optional)" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200" />
+          </div>
+          <textarea id="person-note" rows="2" required placeholder="What did they do, or how would you like to thank/remember them?" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"></textarea>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Appreciation Note</button>
+        </form>
+
+        <div class="flex flex-wrap gap-2">
+          ${[
+            ["all", `All (${state.people.length})`],
+            ["pending", `To Thank (${state.people.filter(p => !p.thanked).length})`],
+            ["thanked", `Thanked ✓ (${state.people.filter(p => p.thanked).length})`]
+          ].map(([mode, label]) => `
+            <button onclick="peopleFilter='${mode}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${peopleFilter === mode ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
+              ${label}
+            </button>
+          `).join("")}
+        </div>
+
+        <section class="space-y-3">
+          ${filtered.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">
+              No appreciation notes here yet. Add someone who made your day better!
+            </div>
+          ` : filtered.map(p => `
+            <div class="bg-slate-900 border ${p.thanked ? "border-emerald-500/30" : "border-slate-800"} rounded-2xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div class="space-y-1.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-mono text-indigo-400">[${esc(p.id)}]</span>
+                  <span class="text-sm font-bold text-white">${esc(p.name)}</span>
+                  <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(p.relation)}</span>
+                  ${p.specialDate ? `<span class="px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300">🎂 ${esc(p.specialDate)}</span>` : ""}
+                  <span class="text-slate-500">Added ${esc(p.addedDate)}</span>
+                </div>
+                <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(p.note)}</p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button onclick="togglePersonThanked('${p.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${p.thanked ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
+                  ${p.thanked ? "✓ Thanked" : "Mark Thanked"}
+                </button>
+                <button onclick="deletePersonNote('${p.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              </div>
+            </div>
+          `).join("")}
+        </section>
+      `;
+    }
+
+    function addPersonNote(e) {
+      e.preventDefault();
+      const name = document.getElementById("person-name").value.trim();
+      const note = document.getElementById("person-note").value.trim();
+      if (!name || !note) return;
+      const relation = document.getElementById("person-relation").value;
+      const specialDate = document.getElementById("person-date").value || "";
+      const id = `P${state.counters.person++}`;
+      state.people.push({
+        id,
+        name,
+        relation,
+        specialDate,
+        note,
+        thanked: false,
+        addedDate: getISTDateStr(0)
+      });
+      saveState();
+      showToast(`Saved note for ${name} [${id}]`);
+      renderCurrentTab();
+    }
+
+    function togglePersonThanked(id) {
+      const p = state.people.find(x => x.id === id);
+      if (!p) return;
+      p.thanked = !p.thanked;
+      saveState();
+      showToast(p.thanked ? `Marked ${p.name} as thanked!` : `Moved ${p.name} back to "To Thank".`, "info");
+      renderCurrentTab();
+    }
+
+    function deletePersonNote(id) {
+      const idx = state.people.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = state.people.splice(idx, 1);
+      pushUndo("person", removed);
+      saveState();
+      showToast(`Deleted note for ${removed.name}`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 13. SECTION 8: HABITS
+    // =========================================================================
+    function renderHabits() {
+      const today = getISTDateStr(0);
+      return `
+        <form onsubmit="addHabit(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row gap-3">
+          <input id="habit-name" type="text" required placeholder="New daily habit (e.g. Read 15 mins, Code 30 mins)..." class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition shrink-0">Add Habit</button>
+        </form>
+
+        <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          ${state.habits.length === 0 ? `
+            <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No habits tracked yet. Start your first streak above!</div>
+          ` : state.habits.map(h => {
+            const doneToday = h.completedDates.includes(today);
+            const streak = calculateStreak(h.completedDates);
+            return `
+              <div class="bg-slate-900 border ${doneToday ? "border-emerald-500/40" : "border-slate-800"} rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-sm font-bold text-white truncate">${esc(h.name)}</p>
+                  <p class="text-xs text-amber-300 mt-0.5">🔥 ${streak} day streak · Total: ${h.completedDates.length} days</p>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${doneToday ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
+                    ${doneToday ? "✓ Done Today" : "Log Today"}
+                  </button>
+                  <button onclick="deleteHabit('${h.id}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">✕</button>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </section>
+      `;
+    }
+
+    function addHabit(e) {
+      e.preventDefault();
+      const name = document.getElementById("habit-name").value.trim();
+      if (!name) return;
+      const id = `H${state.counters.habit++}`;
+      state.habits.push({ id, name, completedDates: [] });
+      saveState();
+      showToast(`Added habit [${id}]`);
+      renderCurrentTab();
+    }
+
+    function toggleHabitToday(id) {
+      const h = state.habits.find(x => x.id === id);
+      if (!h) return;
+      const today = getISTDateStr(0);
+      const idx = h.completedDates.indexOf(today);
+      if (idx === -1) {
+        h.completedDates.push(today);
+        showToast(`Logged "${h.name}" for today!`);
+      } else {
+        h.completedDates.splice(idx, 1);
+        showToast(`Unchecked "${h.name}" for today.`, "info");
+      }
+      saveState();
+      renderCurrentTab();
+    }
+
+    function deleteHabit(id) {
+      const idx = state.habits.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = state.habits.splice(idx, 1);
+      pushUndo("habit", removed);
+      saveState();
+      showToast(`Deleted habit [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 14. SECTION 9: GOALS & MILESTONES (WITH DIRECT STEP REMOVAL + UNDO)
+    // =========================================================================
+    function renderGoals() {
+      return `
+        <form onsubmit="addGoal(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">🎯 Create a New Goal</h3>
+          <input id="goal-title" type="text" required placeholder="Goal title (e.g. Build & publish SecondBrain app)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <input id="goal-steps" type="text" placeholder="Initial milestone steps (comma-separated, optional)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Goal</button>
+        </form>
+
+        <section class="space-y-4">
+          ${state.goals.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No goals yet. Add your first big goal above!</div>
+          ` : state.goals.map(g => {
+            const total = g.milestones.length;
+            const done = g.milestones.filter(m => m.done).length;
+            const pct = total ? Math.round((done / total) * 100) : 0;
+            return `
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span class="font-mono text-xs text-indigo-400">[${esc(g.id)}]</span>
+                    <h4 class="text-base font-bold text-white inline ml-1">${esc(g.title)}</h4>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs font-semibold text-indigo-300">${pct}% (${done}/${total})</span>
+                    <button onclick="deleteGoal('${g.id}')" class="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete Goal</button>
+                  </div>
+                </div>
+
+                <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                  <div class="h-full bg-indigo-500 rounded-full transition-all" style="width:${pct}%"></div>
+                </div>
+
+                <div class="space-y-2">
+                  ${g.milestones.length === 0 ? `
+                    <p class="text-xs text-slate-500">No steps added yet.</p>
+                  ` : g.milestones.map((m, idx) => `
+                    <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                      <label class="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
+                        <input type="checkbox" ${m.done ? "checked" : ""} onchange="toggleGoalStep('${g.id}', ${idx})" class="w-4 h-4 accent-indigo-500 rounded shrink-0" />
+                        <span class="text-sm ${m.done ? "line-through text-slate-500" : "text-slate-200"} break-words">${esc(m.title)}</span>
+                      </label>
+                      <button
+                        type="button"
+                        onclick="removeGoalStep('${g.id}', ${idx})"
+                        title="Remove this step"
+                        class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-bold shrink-0 transition"
+                      >✕</button>
+                    </div>
+                  `).join("")}
+                </div>
+
+                <form onsubmit="addGoalStep(event, '${g.id}')" class="flex gap-2">
+                  <input id="step-input-${g.id}" type="text" required placeholder="Add a new step..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+                  <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-white shrink-0">+ Step</button>
+                </form>
+              </div>
+            `;
+          }).join("")}
+        </section>
+      `;
+    }
+
+    function addGoal(e) {
+      e.preventDefault();
+      const title = document.getElementById("goal-title").value.trim();
+      if (!title) return;
+      const stepsRaw = document.getElementById("goal-steps").value.trim();
+      const milestones = stepsRaw
+        ? stepsRaw.split(",").map(s => s.trim()).filter(Boolean).map(s => ({ title: s, done: false }))
+        : [];
+      const id = `G${state.counters.goal++}`;
+      state.goals.push({ id, title, milestones });
+      saveState();
+      showToast(`Created goal [${id}]`);
+      renderCurrentTab();
+    }
+
+    function addGoalStep(e, goalId) {
+      e.preventDefault();
+      const input = document.getElementById(`step-input-${goalId}`);
+      if (!input) return;
+      const title = input.value.trim();
+      if (!title) return;
+      const g = state.goals.find(x => x.id === goalId);
+      if (!g) return;
+      g.milestones.push({ title, done: false });
+      saveState();
+      showToast("Added milestone step.");
+      renderCurrentTab();
+    }
+
+    function toggleGoalStep(goalId, stepIndex) {
+      const g = state.goals.find(x => x.id === goalId);
+      if (!g || !g.milestones[stepIndex]) return;
+      g.milestones[stepIndex].done = !g.milestones[stepIndex].done;
+      saveState();
+      renderCurrentTab();
+    }
+
+    function removeGoalStep(goalId, stepIndex) {
+      const g = state.goals.find(x => x.id === goalId);
+      if (!g || !g.milestones[stepIndex]) return;
+      const [removed] = g.milestones.splice(stepIndex, 1);
+      pushUndo("goal_step", removed, { goalId, stepIndex });
+      saveState();
+      showToast(`Removed step "${removed.title}"`, "info");
+      renderCurrentTab();
+    }
+
+    function deleteGoal(id) {
+      const idx = state.goals.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = state.goals.splice(idx, 1);
+      pushUndo("goal", removed);
+      saveState();
+      showToast(`Deleted goal [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 15. SECTION 10: RESOURCES
+    // =========================================================================
+    function renderResources() {
+      const filtered = state.resources.filter(r => resourceFilter === "All" || r.category === resourceFilter).slice().reverse();
+      return `
+        <form onsubmit="addResource(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">📚 Add Book, Video, or Article</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="res-title" type="text" required placeholder="Title..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+            <input id="res-author" type="text" required placeholder="Author / Creator..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+            <input id="res-source" type="text" placeholder="URL or Book Location (optional)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+            <div class="grid grid-cols-2 gap-2">
+              <select id="res-category" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                ${RESOURCE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+              </select>
+              <select id="res-status" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                ${RESOURCE_STATUSES.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}
+              </select>
+            </div>
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Resource</button>
+        </form>
+
+        <div class="flex flex-wrap gap-2">
+          ${["All", ...RESOURCE_CATEGORIES].map(cat => `
+            <button onclick="resourceFilter='${cat}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${resourceFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
+              ${esc(cat)}
+            </button>
+          `).join("")}
+        </div>
+
+        <section class="space-y-3">
+          ${filtered.length === 0 ? `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No resources in this category.</div>
+          ` : filtered.map(r => `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                  <span class="font-mono text-indigo-400">[${esc(r.id)}]</span>
+                  <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300">${esc(r.category)}</span>
+                </div>
+                <p class="text-sm font-bold text-white mt-1">${esc(r.title)} <span class="font-normal text-slate-400">by ${esc(r.author)}</span></p>
+                ${r.source ? `<p class="text-xs text-slate-400 truncate mt-0.5">${esc(r.source)}</p>` : ""}
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <select onchange="updateResourceStatus('${r.id}', this.value)" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                  ${RESOURCE_STATUSES.map(s => `<option value="${esc(s)}" ${r.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+                </select>
+                <button onclick="deleteResource('${r.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              </div>
+            </div>
+          `).join("")}
+        </section>
+      `;
+    }
+
+    function addResource(e) {
+      e.preventDefault();
+      const title = document.getElementById("res-title").value.trim();
+      const author = document.getElementById("res-author").value.trim();
+      if (!title || !author) return;
+      const source = document.getElementById("res-source").value.trim();
+      const category = document.getElementById("res-category").value;
+      const status = document.getElementById("res-status").value;
+      const id = `R${state.counters.resource++}`;
+      state.resources.push({ id, title, author, source, category, status });
+      saveState();
+      showToast(`Added resource [${id}]`);
+      renderCurrentTab();
+    }
+
+    function updateResourceStatus(id, status) {
+      const r = state.resources.find(x => x.id === id);
+      if (!r) return;
+      r.status = status;
+      saveState();
+      showToast(`Updated [${id}] to "${status}"`, "info");
+    }
+
+    function deleteResource(id) {
+      const idx = state.resources.findIndex(x => x.id === id);
+      if (idx === -1) return;
+      const [removed] = state.resources.splice(idx, 1);
+      pushUndo("resource", removed);
+      saveState();
+      showToast(`Deleted resource [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 16. SECTION 11: WORD VAULT (DICTIONARY)
+    // =========================================================================
+    function renderDictionaryResultsMarkup() {
+      const q = dictSearchQuery.trim().toLowerCase();
+      const entries = Object.entries(state.dictionary)
+        .filter(([w, m]) => !q || w.includes(q) || m.toLowerCase().includes(q))
+        .sort((a, b) => a[0].localeCompare(b[0]));
+
+      return `
+        <div class="flex items-center justify-between text-xs text-slate-400">
+          <span>${q ? `Found ${entries.length} result(s) for "${esc(dictSearchQuery.trim())}"` : `Showing all ${entries.length} saved word(s)`}</span>
+          ${q ? `<button type="button" onclick="clearDictionarySearch()" class="text-indigo-400 hover:text-indigo-300 font-semibold">Show All Words</button>` : ""}
+        </div>
+
+        <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          ${entries.length === 0 ? `
+            <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No matching words found.</div>
+          ` : entries.map(([word, meaning]) => `
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-sm font-bold text-indigo-300 capitalize">${esc(word)}</p>
+                <p class="text-xs sm:text-sm text-slate-300 mt-1">${esc(meaning)}</p>
+              </div>
+              <button onclick="deleteDictionaryWord('${esc(word)}')" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0">✕</button>
+            </div>
+          `).join("")}
+        </section>
+      `;
+    }
+
+    function renderDictionary() {
+      return `
+        <form onsubmit="addDictionaryWord(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">📖 Add a Word to Your Vault</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <input id="dict-word" type="text" required placeholder="Word..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+            <input id="dict-meaning" type="text" required placeholder="Meaning / definition..." class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Word</button>
+        </form>
+
+        <form onsubmit="searchDictionary(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2.5">
+          <input
+            id="dict-search-input"
+            type="text"
+            value="${esc(dictSearchQuery)}"
+            placeholder="Search a word or meaning in your vault..."
+            class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+          />
+          <div class="flex gap-2 shrink-0">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">
+              🔍 Search
+            </button>
+            <button type="button" onclick="clearDictionarySearch()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">
+              Clear
+            </button>
+          </div>
+        </form>
+
+        <div id="dict-results-container" class="space-y-3">
+          ${renderDictionaryResultsMarkup()}
+        </div>
+      `;
+    }
+
+    function searchDictionary(e) {
+      e.preventDefault();
+      const input = document.getElementById("dict-search-input");
+      dictSearchQuery = input ? input.value : "";
+      const container = document.getElementById("dict-results-container");
+      if (container) {
+        container.innerHTML = renderDictionaryResultsMarkup();
+      }
+    }
+
+    function clearDictionarySearch() {
+      dictSearchQuery = "";
+      const input = document.getElementById("dict-search-input");
+      if (input) {
+        input.value = "";
+        input.focus();
+      }
+      const container = document.getElementById("dict-results-container");
+      if (container) {
+        container.innerHTML = renderDictionaryResultsMarkup();
+      }
+    }
+
+    function addDictionaryWord(e) {
+      e.preventDefault();
+      const word = document.getElementById("dict-word").value.trim().toLowerCase();
+      const meaning = document.getElementById("dict-meaning").value.trim();
+      if (!word || !meaning) return;
+      state.dictionary[word] = meaning;
+      saveState();
+      showToast(`Saved "${word}" to Word Vault`);
+      renderCurrentTab();
+    }
+
+    function deleteDictionaryWord(word) {
+      if (!(word in state.dictionary)) return;
+      const meaning = state.dictionary[word];
+      delete state.dictionary[word];
+      pushUndo("dictionary", { word, meaning });
+      saveState();
+      showToast(`Removed "${word}"`, "info");
+      renderCurrentTab();
+    }
+
+    // =========================================================================
+    // 17. SECTION 12: 100% FREE SMART ASSISTANT (NO API KEY NEEDED)
+    // =========================================================================
+    function renderAIAssistant() {
+      const quickPrompts = [
+        "Summarize my day & overdue tasks",
+        "Prioritize my pending tasks",
+        "Check my habit streaks & goals",
+        "What is photosynthesis?"
+      ];
+
+      return `
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base font-bold text-white">✨ SecondBrain Smart Assistant</h3>
+            <p class="text-xs text-slate-400">100% Free &amp; No API Key — answers SecondBrain summaries, math, definitions, Wikipedia knowledge, plus <code class="text-indigo-300">add task ...</code> &amp; <code class="text-indigo-300">add thought ...</code></p>
+          </div>
+          <button onclick="clearAIChat()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Clear Chat</button>
+        </section>
+
+        <div class="flex flex-wrap gap-2">
+          ${quickPrompts.map(q => `
+            <button onclick="sendQuickPrompt('${esc(q)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition">
+              ${esc(q)}
+            </button>
+          `).join("")}
+        </div>
+
+        <section id="ai-chat-box" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 min-h-[280px] max-h-[460px] overflow-y-auto">
+          ${state.aiChat.length === 0 ? `
+            <div class="text-center py-10 space-y-2">
+              <p class="text-sm font-semibold text-slate-300">Ask me anything or command your SecondBrain!</p>
+              <p class="text-xs text-slate-500">Try: "Summarize my day", "15% of 240", "define resilience", "What is Python?", or "add task Revise math".</p>
+            </div>
+          ` : state.aiChat.map(msg => `
+            <div class="flex ${msg.role === "user" ? "justify-end" : "justify-start"}">
+              <div class="max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap break-words ${
+                msg.role === "user"
+                  ? "bg-indigo-600 text-white"
+                  : "bg-slate-950 border border-slate-800 text-slate-200"
+              }">
+                <div>${esc(msg.text)}</div>
+                <div class="text-[10px] mt-1.5 opacity-60">${esc(msg.timestamp || "")}</div>
+              </div>
+            </div>
+          `).join("")}
+          ${aiLoading ? `
+            <div class="flex justify-start">
+              <div class="rounded-2xl px-4 py-2.5 bg-slate-950 border border-slate-800 text-xs text-indigo-300 animate-pulse">Thinking...</div>
+            </div>
+          ` : ""}
+        </section>
+
+        <form onsubmit="handleAISubmit(event)" class="flex gap-2">
+          <input id="ai-input" type="text" required placeholder="Ask a question, solve math, define a word, or type 'add task ...'" class="flex-1 px-4 py-3 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <button type="submit" ${aiLoading ? "disabled" : ""} class="px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition disabled:opacity-50">Send</button>
+        </form>
+      `;
+    }
+
+    function clearAIChat() {
+      state.aiChat = [];
+      saveState();
+      renderCurrentTab();
+    }
+
+    function sendQuickPrompt(text) {
+      const input = document.getElementById("ai-input");
+      if (input) input.value = text;
+      askSmartAssistant(text);
+    }
+
+    function handleAISubmit(e) {
+      e.preventDefault();
+      const input = document.getElementById("ai-input");
+      if (!input) return;
+      const text = input.value.trim();
+      if (!text || aiLoading) return;
+      input.value = "";
+      askSmartAssistant(text);
+    }
+
+    function trySolveMath(query) {
+      const pctMatch = query.match(/^(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)$/i);
+      if (pctMatch) {
+        const res = (parseFloat(pctMatch[1]) / 100) * parseFloat(pctMatch[2]);
+        return `${pctMatch[1]}% of ${pctMatch[2]} = ${Number(res.toFixed(4))}`;
+      }
+      const clean = query.replace(/^calculate\s+|^solve\s+|^what is\s+/i, "").replace(/\?$/, "").trim();
+      if (/^[0-9+\-*/().\s^]+$/.test(clean) && /[+\-*/^]/.test(clean)) {
+        try {
+          const expr = clean.replace(/\^/g, "**");
+          const val = Function(`"use strict"; return (${expr});`)();
+          if (typeof val === "number" && Number.isFinite(val)) {
+            return `🧮 ${clean} = ${Number(val.toFixed(6))}`;
+          }
+        } catch (err) {
+          return null;
+        }
+      }
+      return null;
+    }
+
+    async function askSmartAssistant(promptText) {
+      state.aiChat.push({ role: "user", text: promptText, timestamp: getISTTimeStr() });
+      aiLoading = true;
+      saveState();
+      renderCurrentTab();
+
+      const reply = await generateSmartReply(promptText);
+      state.aiChat.push({ role: "model", text: reply, timestamp: getISTTimeStr() });
+      if (state.aiChat.length > 40) state.aiChat = state.aiChat.slice(-40);
+      aiLoading = false;
+      saveState();
+      renderCurrentTab();
+      const box = document.getElementById("ai-chat-box");
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+
+    async function generateSmartReply(raw) {
+      const q = raw.trim();
+      const lower = q.toLowerCase();
+      const today = getISTDateStr(0);
+
+      // 1. Direct Commands: add task / add thought
+      if (lower.startsWith("add task ")) {
+        const title = q.slice(9).trim();
+        if (title) {
+          const id = `K${state.counters.task++}`;
+          state.tasks.push({ id, title, priority: "Medium", date: today, done: false });
+          saveState();
+          return `✅ Added task [${id}]: "${title}" for today (${today}).`;
+        }
+      }
+      if (lower.startsWith("add thought ")) {
+        const text = q.slice(12).trim();
+        if (text) {
+          const id = `T${state.counters.thought++}`;
+          state.thoughts.push({ id, text, category: "General", date: today, timestamp: getISTTimeStr() });
+          saveState();
+          return `💭 Saved thought [${id}]: "${text}".`;
+        }
+      }
+
+      // 2. Offline SecondBrain Summary / Tasks / Habits / Goals
+      if (lower.includes("summarize") || lower.includes("my day") || lower.includes("overdue")) {
+        const overdue = state.tasks.filter(t => !t.done && t.date < today);
+        const todayPending = state.tasks.filter(t => !t.done && t.date === today);
+        const habitsDone = state.habits.filter(h => h.completedDates.includes(today)).length;
+        return [
+          `📊 Daily Summary (${today} IST):`,
+          `• Overdue tasks: ${overdue.length}${overdue.length ? " (" + overdue.slice(0, 3).map(t => t.title).join(", ") + ")" : ""}`,
+          `• Today's pending tasks: ${todayPending.length}${todayPending.length ? " (" + todayPending.slice(0, 3).map(t => t.title).join(", ") + ")" : ""}`,
+          `• Habits completed today: ${habitsDone}/${state.habits.length}`,
+          `• Thoughts captured today: ${state.thoughts.filter(t => t.date === today).length}`
+        ].join("\n");
+      }
+
+      if (lower.includes("prioritize") || lower.includes("pending tasks") || lower.includes("what to do")) {
+        const rank = { High: 1, Medium: 2, Low: 3 };
+        const pending = state.tasks
+          .filter(t => !t.done)
+          .sort((a, b) => (a.date < today ? -1 : 0) - (b.date < today ? -1 : 0) || (rank[a.priority] || 2) - (rank[b.priority] || 2) || a.date.localeCompare(b.date));
+        if (!pending.length) return "🎉 You have zero pending tasks! Great job staying ahead.";
+        return "🎯 Top Recommended Tasks to Tackle Next:\n" + pending.slice(0, 5).map((t, i) => `${i + 1}. [${t.priority}] ${t.title} (Due: ${t.date})`).join("\n");
+      }
+
+      if (lower.includes("habit") || lower.includes("streak") || lower.includes("goal")) {
+        const habitLines = state.habits.length
+          ? state.habits.map(h => `• ${h.name}: ${calculateStreak(h.completedDates)} day streak`).join("\n")
+          : "• No habits tracked yet.";
+        const goalLines = state.goals.length
+          ? state.goals.map(g => {
+              const done = g.milestones.filter(m => m.done).length;
+              return `• ${g.title}: ${done}/${g.milestones.length} steps done`;
+            }).join("\n")
+          : "• No goals added yet.";
+        return `🔥 Habit Streaks:\n${habitLines}\n\n🎯 Goals Progress:\n${goalLines}`;
+      }
+
+      // 3. Offline Math Solver
+      const mathRes = trySolveMath(q);
+      if (mathRes) return mathRes;
+
+      // 4. Dictionary Lookup (Local Word Vault first, then Free Dictionary API)
+      const defMatch = lower.match(/^(?:define|meaning of|what does)\s+([a-z-]+)(?:\s+mean)?\??$/i);
+      if (defMatch) {
+        const word = defMatch[1].toLowerCase();
+        if (state.dictionary[word]) {
+          return `📖 From your Word Vault — ${word}: ${state.dictionary[word]}`;
+        }
+        try {
+          const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
+          if (resp.ok) {
+            const data = await resp.json();
+            const def = data?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
+            if (def) return `📖 Dictionary — ${word}: ${def}`;
+          }
+        } catch (err) {
+          // fall through
+        }
+      }
+
+      // 5. Wikipedia Public REST API (No API Key Needed)
+      try {
+        const topic = q
+          .replace(/^(what is|what are|who is|who was|explain|tell me about)\s+/i, "")
+          .replace(/\?+$/, "")
+          .trim();
+        if (topic) {
+          const searchResp = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(topic)}&limit=1&namespace=0&format=json&origin=*`);
+          if (searchResp.ok) {
+            const searchData = await searchResp.json();
+            const bestTitle = searchData?.[1]?.[0];
+            if (bestTitle) {
+              const sumResp = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(bestTitle)}`);
+              if (sumResp.ok) {
+                const sumData = await sumResp.json();
+                if (sumData.extract) {
+                  return `🌐 ${sumData.title}:\n${sumData.extract}`;
+                }
+              }
+            }
+          }
+        }
+      } catch (err) {
+        // offline fallback below
+      }
+
+      return `I couldn't find an online answer for "${q}" right now (you might be offline). You can always ask me to:\n• "Summarize my day"\n• "Prioritize my pending tasks"\n• "Check my habit streaks & goals"\n• Solve math like "15% of 200" or "(12 * 8) + 4"\n• Run "add task ..." or "add thought ..."`;
+    }
+
+    // =========================================================================
+    // 18. SECTION 13: PORTFOLIO BUILDER
+    // =========================================================================
+    function renderPortfolio() {
+      const p = state.portfolio;
+      return `
+        <form onsubmit="savePortfolioProfile(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">💼 Profile Details</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="port-name" type="text" value="${esc(p.name)}" placeholder="Your Name..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+            <input id="port-headline" type="text" value="${esc(p.headline)}" placeholder="Headline (e.g. Student Developer & Builder)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+          </div>
+          <textarea id="port-bio" rows="3" placeholder="Short bio about your goals and interests..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">${esc(p.bio)}</textarea>
+          <input id="port-skills" type="text" value="${esc(p.skills.join(", "))}" placeholder="Skills (comma-separated, e.g. HTML, CSS, JavaScript, Python)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+          <div class="flex flex-wrap gap-2">
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Profile</button>
+            <button type="button" onclick="exportPortfolioTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">📄 Export Portfolio (.txt)</button>
+          </div>
+        </form>
+
+        <form onsubmit="addPortfolioProject(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">🚀 Add a Project</h3>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="proj-title" type="text" required placeholder="Project title..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+            <input id="proj-link" type="text" placeholder="Link (optional)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+          </div>
+          <textarea id="proj-desc" rows="2" required placeholder="What does this project do?" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"></textarea>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Project</button>
+        </form>
+
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-white">✨ Live Portfolio Preview</h3>
+            <button onclick="copyTextToClipboard('${esc((p.name || "") + " — " + (p.headline || "") + "\n" + (p.bio || ""))}')" class="text-xs text-indigo-400 hover:text-indigo-300">Copy Bio</button>
+          </div>
+          <div>
+            <h4 class="text-xl font-bold text-white">${esc(p.name || "Your Name")}</h4>
+            <p class="text-sm text-indigo-300">${esc(p.headline || "Add your headline above")}</p>
+            <p class="text-sm text-slate-300 mt-2 whitespace-pre-wrap">${esc(p.bio || "Your bio will appear here.")}</p>
+          </div>
+          ${p.skills.length ? `
+            <div class="flex flex-wrap gap-2">
+              ${p.skills.map(s => `<span class="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200">${esc(s)}</span>`).join("")}
+            </div>
+          ` : ""}
+          <div class="space-y-2.5">
+            ${p.projects.map((pr, idx) => `
+              <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3">
+                <div class="min-w-0">
+                  <p class="text-sm font-bold text-white">${esc(pr.title)}</p>
+                  <p class="text-xs text-slate-300 mt-1">${esc(pr.description)}</p>
+                  ${pr.link ? `<p class="text-xs text-indigo-400 mt-1 truncate">${esc(pr.link)}</p>` : ""}
+                </div>
+                <button onclick="removePortfolioProject(${idx})" class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0">✕</button>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+      `;
+    }
+
+    function savePortfolioProfile(e) {
+      e.preventDefault();
+      state.portfolio.name = document.getElementById("port-name").value.trim();
+      state.portfolio.headline = document.getElementById("port-headline").value.trim();
+      state.portfolio.bio = document.getElementById("port-bio").value.trim();
+      const rawSkills = document.getElementById("port-skills").value.trim();
+      state.portfolio.skills = rawSkills ? rawSkills.split(",").map(s => s.trim()).filter(Boolean) : [];
+      saveState();
+      showToast("Portfolio profile saved!");
+      renderCurrentTab();
+    }
+
+    function addPortfolioProject(e) {
+      e.preventDefault();
+      const title = document.getElementById("proj-title").value.trim();
+      const description = document.getElementById("proj-desc").value.trim();
+      const link = document.getElementById("proj-link").value.trim();
+      if (!title || !description) return;
+      state.portfolio.projects.push({ title, description, link });
+      saveState();
+      showToast(`Added project "${title}"`);
+      renderCurrentTab();
+    }
+
+    function removePortfolioProject(idx) {
+      state.portfolio.projects.splice(idx, 1);
+      saveState();
+      showToast("Removed project.", "info");
+      renderCurrentTab();
+    }
+
+    function exportPortfolioTxt() {
+      const p = state.portfolio;
+      const lines = [
+        `=== PORTFOLIO: ${p.name || "Untitled"} ===`,
+        `Headline: ${p.headline || "-"}`,
+        `Bio: ${p.bio || "-"}`,
+        `Skills: ${p.skills.join(", ") || "-"}`,
+        "\n--- PROJECTS ---",
+        ...p.projects.map((pr, i) => `${i + 1}. ${pr.title}\n   ${pr.description}${pr.link ? "\n   Link: " + pr.link : ""}`)
+      ];
+      downloadTextFile("portfolio.txt", lines.join("\n"));
+    }
+
+    // =========================================================================
+    // 19. SECTION 14: SEARCH, STATS, CUSTOM-DATE .TXT EXPORT & .JSON BACKUP
+    // =========================================================================
+    function renderGlobalSearchResultsMarkup() {
+      const q = globalSearchQuery.trim().toLowerCase();
+      if (!q) return "";
+      const matches = [];
+      state.thoughts.forEach(t => { if (t.text.toLowerCase().includes(q) || t.category.toLowerCase().includes(q)) matches.push(`[Thought · ${t.date}] ${t.text}`); });
+      state.tasks.forEach(t => { if (t.title.toLowerCase().includes(q)) matches.push(`[Task · ${t.date}] ${t.title} (${t.done ? "Done" : "Pending"})`); });
+      state.resources.forEach(r => { if (r.title.toLowerCase().includes(q) || r.author.toLowerCase().includes(q) || r.category.toLowerCase().includes(q)) matches.push(`[Resource] ${r.title} by ${r.author}`); });
+      state.goals.forEach(g => { if (g.title.toLowerCase().includes(q)) matches.push(`[Goal] ${g.title}`); });
+      state.people.forEach(p => { if (p.name.toLowerCase().includes(q) || p.relation.toLowerCase().includes(q) || p.note.toLowerCase().includes(q)) matches.push(`[People · ${p.relation}] ${p.name}: ${p.note}`); });
+      Object.entries(state.dictionary).forEach(([w, m]) => { if (w.includes(q) || m.toLowerCase().includes(q)) matches.push(`[Dictionary] ${w}: ${m}`); });
+
+      return `
+        <div class="space-y-2 max-h-60 overflow-y-auto pt-1">
+          <p class="text-xs text-slate-400">${matches.length} result(s) for "${esc(q)}"</p>
+          ${matches.length === 0 ? `<p class="text-sm text-slate-500">No matches found.</p>` : matches.map(m => `
+            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-sm text-slate-200">${esc(m)}</div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    function updateGlobalSearchResults(val) {
+      globalSearchQuery = val;
+      const box = document.getElementById("global-search-results");
+      if (box) box.innerHTML = renderGlobalSearchResultsMarkup();
+    }
+
+    function renderSearchExport() {
+      const today = getISTDateStr(0);
+      const completedTasks = state.tasks.filter(t => t.done).length;
+      const wordCount = Object.keys(state.dictionary).length;
+
+      return `
+        <!-- Global Search -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">🔍 Search Your Entire SecondBrain</h3>
+          <input type="text" value="${esc(globalSearchQuery)}" oninput="updateGlobalSearchResults(this.value)" placeholder="Search thoughts, tasks, goals, resources, people, or dictionary..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          <div id="global-search-results">
+            ${renderGlobalSearchResultsMarkup()}
+          </div>
+        </section>
+
+        <!-- Account Stats Overview -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-bold text-white">📊 Lifetime Stats</h3>
+            <span class="text-xs text-slate-400 truncate max-w-full">ID: <span class="text-indigo-300 font-medium">${esc(activeUserEmail || "Local")}</span></span>
+          </div>
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Thoughts</p>
+              <p class="text-xl font-bold text-white mt-0.5">${state.thoughts.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Tasks Done</p>
+              <p class="text-xl font-bold text-emerald-400 mt-0.5">${completedTasks}/${state.tasks.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Check-Ins</p>
+              <p class="text-xl font-bold text-sky-300 mt-0.5">${state.checkins.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Habits</p>
+              <p class="text-xl font-bold text-amber-300 mt-0.5">${state.habits.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Goals</p>
+              <p class="text-xl font-bold text-indigo-300 mt-0.5">${state.goals.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Resources</p>
+              <p class="text-xl font-bold text-purple-300 mt-0.5">${state.resources.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">People Notes</p>
+              <p class="text-xl font-bold text-rose-300 mt-0.5">${state.people.length}</p>
+            </div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <p class="text-[11px] text-slate-400">Saved Words</p>
+              <p class="text-xl font-bold text-teal-300 mt-0.5">${wordCount}</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Text (.txt) Exports: Whole Journal + Any Specific Date -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div>
+            <h3 class="font-bold text-white">📄 Export to Text (.txt)</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Download your whole journal or pick any specific date to save that day's Daily Dashboard.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <button onclick="exportJournalTxt()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
+              📄 Export Journal (.txt)
+            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <input
+                id="custom-dashboard-date"
+                type="date"
+                value="${today}"
+                aria-label="Choose date for dashboard export"
+                class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
+              />
+              <button onclick="exportCustomDateDashboardTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition">
+                📅 Export Date Dashboard (.txt)
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- .json Backup & Restore -->
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
+          <div>
+            <h3 class="font-bold text-white">🔄 Backup &amp; Restore (.json)</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Download a full backup before switching phones/browsers or clearing history, and import it anytime to restore everything.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <button onclick="exportBackupJson()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
+              ⬇️ Export Backup (.json)
+            </button>
+            <label class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition cursor-pointer">
+              ⬆️ Import Backup (.json)
+              <input type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden" />
+            </label>
+          </div>
+        </section>
+      `;
+    }
+
+    function exportCustomDateDashboardTxt() {
+      const input = document.getElementById("custom-dashboard-date");
+      const targetDate = (input && input.value) ? input.value : getISTDateStr(0);
+      exportDailyDashboardTxt(targetDate);
+    }
+
+    function exportDailyDashboardTxt(targetDateStr = getISTDateStr(0)) {
+      const overdue = state.tasks.filter(t => !t.done && t.date < targetDateStr).sort((a, b) => a.date.localeCompare(b.date));
+      const dayTasks = state.tasks.filter(t => t.date === targetDateStr);
+      const upcomingTasks = state.tasks.filter(t => !t.done && t.date > targetDateStr).sort((a, b) => a.date.localeCompare(b.date));
+      const dayCheckin = [...state.checkins].reverse().find(c => c.date === targetDateStr);
+      const dayThoughts = state.thoughts.filter(th => th.date === targetDateStr);
+
+      const lines = [
+        `=== SECONDBRAIN DAILY DASHBOARD (${targetDateStr} IST) ===`,
+        `Exported at: ${getISTDateStr(0)} ${getISTTimeStr()}`,
+        "",
+        `--- OVERDUE TASKS (${overdue.length}) ---`,
+        ...(overdue.length ? overdue.map(t => `  - [ ] [${t.id}] (${t.priority}) ${t.title} — Due: ${t.date}`) : ["  (None)"]),
+        "",
+        `--- TASKS FOR ${targetDateStr} (${dayTasks.length}) ---`,
+        ...(dayTasks.length ? dayTasks.map(t => `  - [${t.done ? "x" : " "}] [${t.id}] (${t.priority}) ${t.title}`) : ["  (None)"]),
+        "",
+        `--- ALL UPCOMING TASKS (${upcomingTasks.length}) ---`,
+        ...(upcomingTasks.length ? upcomingTasks.map(t => `  - [ ] [${t.id}] (${t.priority}) ${t.title} — Due: ${t.date}`) : ["  (None)"]),
+        "",
+        `--- CHECK-IN ---`,
+        dayCheckin ? `  Mood: ${dayCheckin.mood} | Energy: ${dayCheckin.energy}/10 (${dayCheckin.timestamp})` : "  (No check-in logged)",
+        "",
+        `--- HABITS ON ${targetDateStr} ---`,
+        ...(state.habits.length ? state.habits.map(h => `  - [${h.completedDates.includes(targetDateStr) ? "x" : " "}] ${h.name} (Streak: ${calculateStreak(h.completedDates)}d)`) : ["  (None)"]),
+        "",
+        `--- ACTIVE GOALS ---`,
+        ...(state.goals.length ? state.goals.map(g => {
+          const done = g.milestones.filter(m => m.done).length;
+          return `  - [${g.id}] ${g.title} (${done}/${g.milestones.length} steps)`;
+        }) : ["  (None)"]),
+        "",
+        `--- THOUGHTS ON ${targetDateStr} (${dayThoughts.length}) ---`,
+        ...(dayThoughts.length ? dayThoughts.map(th => `  - [${th.id}] (${th.category} · ${th.timestamp}) ${th.text}`) : ["  (None)"])
+      ];
+
+      downloadTextFile(`dashboard_${targetDateStr}.txt`, lines.join("\n"));
+    }
+
+    function exportJournalTxt() {
+      const lines = [
+        `=== SECONDBRAIN FULL JOURNAL BACKUP ===`,
+        `Exported: ${getISTDateStr(0)} ${getISTTimeStr()}`,
+        "\n=== THOUGHTS ===",
+        ...state.thoughts.map(t => `  - [${t.id}] (${t.date} ${t.timestamp} | ${t.category}) ${t.text}`),
+        "\n=== TASKS ===",
+        ...state.tasks.map(t => `  - [${t.done ? "x" : " "}] [${t.id}] (${t.priority} | Due: ${t.date}) ${t.title}`),
+        "\n=== CHECK-INS ===",
+        ...state.checkins.map(c => `  - [${c.id}] (${c.date} ${c.timestamp}) Mood: ${c.mood}, Energy: ${c.energy}/10`),
+        "\n=== HABITS ===",
+        ...state.habits.map(h => `  - [${h.id}] ${h.name} — Streak: ${calculateStreak(h.completedDates)}d (Total: ${h.completedDates.length})`),
+        "\n=== GOALS ===",
+        ...state.goals.map(g => `  - [${g.id}] ${g.title}\n` + g.milestones.map(m => `      [${m.done ? "x" : " "}] ${m.title}`).join("\n")),
+        "\n=== RESOURCES ===",
+        ...state.resources.map(r => `  - [${r.id}] (${r.status} | ${r.category}) ${r.title} by ${r.author}${r.source ? " | " + r.source : ""}`),
+        "\n=== PEOPLE WHO MATTER ===",
+        ...state.people.map(p => `  - [${p.thanked ? "✓" : " "}] [${p.id}] ${p.name} (${p.relation})${p.specialDate ? " | Date: " + p.specialDate : ""} — ${p.note}`)
+      ];
+      downloadTextFile("journal_backup.txt", lines.join("\n"));
+    }
+
+    function exportBackupJson() {
+      const safeUser = activeUserEmail
+        ? activeUserEmail.split("@")[0].replace(/[^a-z0-9_-]/gi, "_") + "_"
+        : "";
+      const filename = `second_brain_${safeUser}backup_${getISTDateStr(0)}.json`;
+      downloadTextFile(filename, JSON.stringify(state, null, 2), "application/json;charset=utf-8");
+    }
+
+    function importBackupJson(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result || ""));
+          if (!parsed || typeof parsed !== "object") {
+            throw new Error("Invalid JSON structure");
+          }
+          const hasKnownKeys = ["thoughts", "tasks", "checkins", "habits", "goals", "resources", "people", "dictionary", "portfolio"]
+            .some(key => key in parsed);
+          if (!hasKnownKeys) {
+            throw new Error("File does not look like a SecondBrain backup");
+          }
+
+          const def = createDefaultState();
+          state = {
+            counters: { ...def.counters, ...(parsed.counters || {}) },
+            thoughts: Array.isArray(parsed.thoughts) ? parsed.thoughts : [],
+            tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
+            checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
+            habits: Array.isArray(parsed.habits) ? parsed.habits : [],
+            goals: Array.isArray(parsed.goals) ? parsed.goals : [],
+            resources: Array.isArray(parsed.resources) ? parsed.resources : [],
+            people: Array.isArray(parsed.people) ? parsed.people : [],
+            dictionary: { ...STARTER_DICTIONARY, ...(parsed.dictionary || {}) },
+            aiChat: Array.isArray(parsed.aiChat) ? parsed.aiChat : [],
+            portfolio: { ...def.portfolio, ...(parsed.portfolio || {}) }
+          };
+          saveState();
+          showToast("Backup restored successfully!");
+          renderCurrentTab();
+        } catch (err) {
+          showToast(`Import failed: ${err.message}`, "error");
+        } finally {
+          e.target.value = "";
+        }
+      };
+      reader.onerror = () => {
+        showToast("Could not read the selected file.", "error");
+        e.target.value = "";
+      };
+      reader.readAsText(file);
+    }
+
+    // =========================================================================
+    // 20. INITIALIZE APP
+    // =========================================================================
+    window.addEventListener("DOMContentLoaded", () => {
+      updateISTClock();
+      setInterval(updateISTClock, 15000);
+      const accounts = getAccounts();
+      if (activeUserEmail && accounts[activeUserEmail]) {
+        enterAuthenticatedApp();
+      } else {
+        activeUserEmail = "";
+        setActiveUserEmail("");
+        authMode = Object.keys(accounts).length === 0 ? "register" : "login";
+        renderAccountUI();
+        renderAuthScreen();
+      }
+    });
+  </script>
+</body>
+</html>
