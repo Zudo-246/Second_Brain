@@ -28,6 +28,60 @@
     <!-- Rendered by JS -->
   </div>
 
+  <!-- Delete Account Confirmation Modal -->
+  <div id="delete-account-modal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="w-full max-w-md bg-slate-900 border border-rose-500/40 rounded-2xl shadow-2xl p-6 space-y-4">
+      <div class="flex items-start justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-rose-400">⚠️ Delete Your Account?</h3>
+          <p class="text-xs text-slate-400 mt-1">This action is permanent and cannot be undone.</p>
+        </div>
+        <button type="button" onclick="closeDeleteAccountModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="Close modal">✕</button>
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/30 text-xs text-rose-200 leading-relaxed space-y-1">
+        <p>Deleting <strong id="delete-modal-email">your account</strong> will permanently erase:</p>
+        <ul class="list-disc list-inside text-rose-200/90 space-y-0.5 pt-1">
+          <li>All thoughts, tasks, check-ins, habits, goals &amp; resources</li>
+          <li>Your Word Vault, People notes &amp; Portfolio</li>
+          <li>All friend connections &amp; pending requests</li>
+          <li>Your SecondBrain login credentials</li>
+        </ul>
+      </div>
+
+      <div id="delete-account-error" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-950/70 border border-rose-500/50 text-xs text-rose-200 font-medium"></div>
+
+      <form onsubmit="handleDeleteAccountConfirm(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs text-slate-300 mb-1.5">
+            Type <strong class="text-rose-300 font-mono">DELETE</strong> below to confirm:
+          </label>
+          <input
+            id="delete-confirm-input"
+            type="text"
+            autocomplete="off"
+            placeholder="DELETE"
+            oninput="updateDeleteConfirmButton()"
+            class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-rose-500"
+          />
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onclick="closeDeleteAccountModal()"
+            class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-200 transition"
+          >Cancel</button>
+          <button
+            id="confirm-delete-account-btn"
+            type="submit"
+            disabled
+            class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-semibold text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+          >Permanently Delete Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Mobile Sidebar Backdrop -->
   <div id="sidebar-backdrop" class="fixed inset-0 bg-black/60 z-30 hidden md:hidden" onclick="toggleSidebar(false)"></div>
 
@@ -175,7 +229,7 @@
       { id: "dictionary", icon: "📖", label: "Word Vault", subtitle: "Your personal vocabulary dictionary" },
       { id: "ai_assistant", icon: "✨", label: "Smart Assistant", subtitle: "Free offline + live web helper (no API key)" },
       { id: "portfolio", icon: "💼", label: "Portfolio Builder", subtitle: "Showcase your profile, skills, and projects" },
-      { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Find anything and export backups" }
+      { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Find anything, export backups & manage account" }
     ];
 
     let activeUserEmail = "";
@@ -739,7 +793,9 @@
     }
 
     async function logoutAccount() {
+      clearTimeout(cloudSaveTimer);
       if (activeUserEmail) saveState();
+      clearTimeout(cloudSaveTimer);
       if (supabaseClient) await supabaseClient.auth.signOut();
       activeUserId = "";
       activeUserEmail = "";
@@ -753,6 +809,98 @@
       renderAccountUI();
       renderAuthScreen();
       showToast("Logged out safely.", "info");
+    }
+
+    // -------------------------------------------------------------------------
+    // Delete Account Modal & Supabase RPC
+    // -------------------------------------------------------------------------
+    function openDeleteAccountModal() {
+      const modal = document.getElementById("delete-account-modal");
+      const emailEl = document.getElementById("delete-modal-email");
+      const input = document.getElementById("delete-confirm-input");
+      const errBox = document.getElementById("delete-account-error");
+      const btn = document.getElementById("confirm-delete-account-btn");
+      if (!modal) return;
+
+      if (emailEl) emailEl.textContent = activeUserEmail || "your account";
+      if (input) input.value = "";
+      if (errBox) { errBox.textContent = ""; errBox.classList.add("hidden"); }
+      if (btn) { btn.disabled = true; btn.textContent = "Permanently Delete Account"; }
+      modal.classList.remove("hidden");
+      if (input) setTimeout(() => input.focus(), 50);
+    }
+
+    function closeDeleteAccountModal() {
+      const modal = document.getElementById("delete-account-modal");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    function updateDeleteConfirmButton() {
+      const input = document.getElementById("delete-confirm-input");
+      const btn = document.getElementById("confirm-delete-account-btn");
+      if (!btn || !input) return;
+      btn.disabled = input.value.trim() !== "DELETE";
+    }
+
+    async function handleDeleteAccountConfirm(e) {
+      e.preventDefault();
+      const input = document.getElementById("delete-confirm-input");
+      const errBox = document.getElementById("delete-account-error");
+      const btn = document.getElementById("confirm-delete-account-btn");
+
+      if (!input || input.value.trim() !== "DELETE") return;
+      if (!supabaseClient || !activeUserId) return;
+
+      // Cancel any queued save so it cannot re-upload data after deletion
+      clearTimeout(cloudSaveTimer);
+      cloudSaveTimer = null;
+
+      if (btn) { btn.disabled = true; btn.textContent = "Deleting..."; }
+      if (errBox) { errBox.textContent = ""; errBox.classList.add("hidden"); }
+
+      try {
+        const { error } = await supabaseClient.rpc("delete_own_account");
+        if (error) throw error;
+
+        // Clean up local browser storage for this account
+        if (activeUserEmail) {
+          try {
+            localStorage.removeItem(getUserStorageKey(activeUserEmail));
+          } catch (cleanErr) {
+            console.error("Failed to remove local cache:", cleanErr);
+          }
+        }
+
+        // Clear local Supabase session (server user is already deleted)
+        try {
+          await supabaseClient.auth.signOut({ scope: "local" });
+        } catch (signOutErr) {
+          // Safe to ignore if session is already gone
+        }
+
+        closeDeleteAccountModal();
+        activeUserId = "";
+        activeUserEmail = "";
+        activeUserDisplayName = "";
+        setActiveUserEmail("");
+        resetSessionViewState();
+        const main = document.getElementById("main-content");
+        if (main) main.innerHTML = "";
+        toggleSidebar(false);
+        authMode = "register";
+        renderAccountUI();
+        renderAuthScreen();
+        showToast("Your account and data have been permanently deleted.", "info");
+      } catch (err) {
+        if (errBox) {
+          errBox.textContent = `Could not delete account: ${err.message}. Make sure you ran the delete_own_account SQL query in Supabase.`;
+          errBox.classList.remove("hidden");
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Permanently Delete Account";
+        }
+      }
     }
 
     // =========================================================================
@@ -1314,7 +1462,6 @@
     }
 
     function closeFriendDropdownDelayed() {
-      // Short delay so clicks inside the dropdown register before it hides
       setTimeout(() => {
         friendDropdownOpen = false;
         const dd = document.getElementById("friend-dropdown");
@@ -1613,7 +1760,6 @@
           </div>
         </section>
 
-        <!-- Summary KPI Cards -->
         <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <p class="text-xs text-slate-400">Public Overdue</p>
@@ -1633,7 +1779,6 @@
           </div>
         </section>
 
-        <!-- Main Grid -->
         <section class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <h3 class="font-bold text-white">✅ Today's &amp; Overdue Public Tasks</h3>
@@ -1769,7 +1914,6 @@
       const resultAlreadyConnected = friendSearchResult && existingIds.has(friendSearchResult.id);
 
       return `
-        <!-- Search by email with YouTube-style members dropdown -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1792,7 +1936,6 @@
                 placeholder="friend@gmail.com (click to browse all members)"
                 class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
               />
-              <!-- YouTube-style Members Dropdown -->
               <div
                 id="friend-dropdown"
                 class="hidden absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden"
@@ -1824,7 +1967,6 @@
           ` : ""}
         </section>
 
-        <!-- Incoming Friend Requests -->
         ${incomingRequests.length > 0 ? `
           <section class="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
             <h3 class="font-bold text-amber-300">📩 Incoming Friend Requests (${incomingRequests.length})</h3>
@@ -1845,7 +1987,6 @@
           </section>
         ` : ""}
 
-        <!-- Accepted Friends List -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">👥 Your Friends (${friendsList.length})</h3>
           ${friendsList.length === 0 ? `
@@ -1868,7 +2009,6 @@
           `}
         </section>
 
-        <!-- Outgoing Requests -->
         ${outgoingRequests.length > 0 ? `
           <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
             <h3 class="font-bold text-slate-300 text-sm">⏳ Sent Requests Pending (${outgoingRequests.length})</h3>
@@ -3205,7 +3345,7 @@
     }
 
     // =========================================================================
-    // 20. SECTION: SEARCH, STATS & EXPORTS
+    // 20. SECTION: SEARCH, STATS, EXPORTS & DELETE ACCOUNT
     // =========================================================================
     function renderGlobalSearchResultsMarkup() {
       const q = globalSearchQuery.trim().toLowerCase();
@@ -3313,6 +3453,19 @@
               <input type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden" />
             </label>
           </div>
+        </section>
+
+        <!-- Danger Zone: Delete Account -->
+        <section class="bg-rose-950/20 border border-rose-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="font-bold text-rose-400">🗑️ Danger Zone — Delete Account</h3>
+            <p class="text-xs text-slate-300 mt-0.5">Permanently erase your SecondBrain login, profile, friends, and all cloud data. Export a <strong>.json backup</strong> above first if you want a copy.</p>
+          </div>
+          <button
+            type="button"
+            onclick="openDeleteAccountModal()"
+            class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-semibold transition shrink-0"
+          >Delete Account</button>
         </section>
       `;
     }
