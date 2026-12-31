@@ -1,0 +1,10 @@
+{
+  "name": "SecondBrain",
+  "short_name": "SecondBrain",
+  "description": "Personal Digital Journal & Productivity Hub",
+  "start_url": "/Second_Brain/",
+  "scope": "/Second_Brain/",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#4f46e5"
+} 
