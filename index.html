@@ -18,7 +18,7 @@
       },
     };
   </script>
-  <!-- Supabase JavaScript Library (for cloud login & sync) -->
+  <!-- Supabase JavaScript Library (for cloud login, sync & friends) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden">
@@ -116,12 +116,11 @@
     // =========================================================================
     const STORAGE_KEY = "secondBrainData_v1";
     const LEGACY_STORAGE_KEY = STORAGE_KEY;
-    const ACCOUNTS_KEY = "secondBrainAccounts_v1";
     const ACTIVE_USER_KEY = "secondBrainActiveUser_v1";
     const LEGACY_MIGRATED_KEY = "secondBrainLegacyMigrated_v1";
     const MIN_PASSWORD_LENGTH = 6; // Supabase Auth requires at least 6 characters
 
-    // Supabase Cloud Connection (Auth + second_brain_data Sync)
+    // Supabase Cloud Connection (Auth + second_brain_data + Friends)
     const SUPABASE_URL = "https://fxfgkbweilmqbotcgjus.supabase.co";
     const SUPABASE_KEY = "sb_publishable_9YtE5psjBvo0VJevGHVlSw_mFpb1IQA";
     const supabaseClient = window.supabase
@@ -132,6 +131,17 @@
     let activeUserDisplayName = "";
     let cloudSaveTimer = null;
 
+    // Friends feature state
+    let friendsList = [];       // [{ friendshipId, id, email, displayName }]
+    let incomingRequests = [];  // [{ friendshipId, id, email, displayName }]
+    let outgoingRequests = [];  // [{ friendshipId, id, email, displayName }]
+    let friendSearchResult = null;
+    let friendSearchError = "";
+    let friendSearchQuery = "";
+    let friendLoading = false;
+    let viewingFriend = null;      // { id, email, displayName }
+    let viewingFriendData = null;  // { tasks, thoughts, checkins, habits, goals }
+
     const THOUGHT_CATEGORIES = ["General", "Coding", "Study", "Health", "Project", "Personal"];
     const PRIORITIES = ["High", "Medium", "Low"];
     const MOODS = ["Happy", "Calm", "Focused", "Motivated", "Neutral", "Tired", "Stressed", "Anxious"];
@@ -139,7 +149,6 @@
     const RESOURCE_CATEGORIES = ["Book", "Video", "Article", "Course", "Podcast", "Other"];
     const RESOURCE_STATUSES = ["To Read / Watch", "In Progress", "Completed"];
 
-    // Starter words for brand-new accounts / empty browsers
     const STARTER_DICTIONARY = {
       serendipity: "Finding something good or valuable by happy chance.",
       resilience: "The ability to recover quickly from difficulties and keep going.",
@@ -148,11 +157,11 @@
       momentum: "The strength or force gained by continuous progress."
     };
 
-    // Sidebar navigation items mapped to renderCurrentTab()
     const NAV_ITEMS = [
       { id: "dashboard", icon: "📊", label: "Daily Dashboard", subtitle: "Today's snapshot in Indian Standard Time" },
+      { id: "friends", icon: "👥", label: "Friends", subtitle: "Add friends by email and view public dashboards" },
       { id: "thoughts", icon: "💭", label: "Thoughts", subtitle: "Capture ideas, reflections, and lessons" },
-      { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage all tasks, priorities, and deadlines" },
+      { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage tasks, priorities, dates & privacy" },
       { id: "tomorrow_tasks", icon: "🌙", label: "Tasks for Tomorrow", subtitle: "Plan tomorrow tonight and roll over tasks" },
       { id: "checkins", icon: "🌤️", label: "Daily Check-In", subtitle: "Track your mood and energy levels" },
       { id: "brain_dump", icon: "🫧", label: "Brain Dump", subtitle: "Private worry jar — zero storage" },
@@ -180,6 +189,60 @@
     let peopleFilter = "all";
     let aiLoading = false;
     let isDissolvingDump = false;
+
+    // -------------------------------------------------------------------------
+    // Privacy Toggle Button Helper (Default is Private = false)
+    // -------------------------------------------------------------------------
+    function visibilityToggleBtn(type, id, isPublic) {
+      const pub = Boolean(isPublic);
+      return `
+        <button
+          type="button"
+          onclick="toggleItemVisibility('${type}', '${esc(id)}')"
+          title="${pub ? "Visible to accepted friends — click to make Private" : "Only visible to you — click to make Public"}"
+          class="px-2 py-1 rounded-lg border text-[11px] font-semibold shrink-0 transition ${
+            pub
+              ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/25"
+              : "bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700"
+          }"
+        >${pub ? "🌐 Public" : "🔒 Private"}</button>
+      `;
+    }
+
+    function visibilitySelectHtml(selectId) {
+      return `
+        <select id="${selectId}" title="Who can see this item?" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+          <option value="private" selected>🔒 Private</option>
+          <option value="public">🌐 Public</option>
+        </select>
+      `;
+    }
+
+    function readVisibilitySelect(selectId) {
+      const el = document.getElementById(selectId);
+      return el ? el.value === "public" : false;
+    }
+
+    function toggleItemVisibility(type, id) {
+      const listMap = {
+        thought: state.thoughts,
+        task: state.tasks,
+        checkin: state.checkins,
+        habit: state.habits,
+        goal: state.goals
+      };
+      const arr = listMap[type];
+      if (!arr) return;
+      const item = arr.find(x => x.id === id);
+      if (!item) return;
+      item.isPublic = !Boolean(item.isPublic);
+      saveState();
+      showToast(
+        `[${id}] is now ${item.isPublic ? "Public (friends can see it)" : "Private (only you)"}.`,
+        "info"
+      );
+      renderCurrentTab();
+    }
 
     // -------------------------------------------------------------------------
     // Supabase Cloud Sync Helpers
@@ -251,27 +314,6 @@
     // -------------------------------------------------------------------------
     // Local Cache & Account Helpers
     // -------------------------------------------------------------------------
-    function getAccounts() {
-      try {
-        const raw = localStorage.getItem(ACCOUNTS_KEY);
-        if (!raw) return {};
-        const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-      } catch (err) {
-        console.error("Failed to read accounts:", err);
-        return {};
-      }
-    }
-
-    function getActiveUserEmail() {
-      try {
-        const raw = localStorage.getItem(ACTIVE_USER_KEY);
-        return raw ? raw.trim().toLowerCase() : "";
-      } catch (err) {
-        return "";
-      }
-    }
-
     function setActiveUserEmail(email) {
       try {
         if (email) {
@@ -318,16 +360,22 @@
       }
     }
 
+    // Ensures every loaded item has isPublic defaulted to false (Private)
+    function normalizePrivateFlag(arr) {
+      if (!Array.isArray(arr)) return [];
+      return arr.map(item => ({ ...item, isPublic: Boolean(item.isPublic) }));
+    }
+
     function mergeLoadedState(parsed) {
       const def = createDefaultState();
       if (!parsed || typeof parsed !== "object") return def;
       return {
         counters: { ...def.counters, ...(parsed.counters || {}) },
-        thoughts: Array.isArray(parsed.thoughts) ? parsed.thoughts : [],
-        tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-        checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
-        habits: Array.isArray(parsed.habits) ? parsed.habits : [],
-        goals: Array.isArray(parsed.goals) ? parsed.goals : [],
+        thoughts: normalizePrivateFlag(parsed.thoughts),
+        tasks: normalizePrivateFlag(parsed.tasks),
+        checkins: normalizePrivateFlag(parsed.checkins),
+        habits: normalizePrivateFlag(parsed.habits),
+        goals: normalizePrivateFlag(parsed.goals),
         resources: Array.isArray(parsed.resources) ? parsed.resources : [],
         people: Array.isArray(parsed.people) ? parsed.people : [],
         dictionary: { ...STARTER_DICTIONARY, ...(parsed.dictionary || {}) },
@@ -350,13 +398,11 @@
 
     function saveState() {
       if (!activeUserEmail) return;
-      // 1. Save a fast local copy in this browser
       try {
         localStorage.setItem(getUserStorageKey(activeUserEmail), JSON.stringify(state));
       } catch (err) {
         console.error("Failed to save local cache:", err);
       }
-      // 2. Sync to Supabase cloud
       scheduleCloudSave();
     }
 
@@ -372,6 +418,15 @@
       peopleFilter = "all";
       aiLoading = false;
       isDissolvingDump = false;
+      friendsList = [];
+      incomingRequests = [];
+      outgoingRequests = [];
+      friendSearchResult = null;
+      friendSearchError = "";
+      friendSearchQuery = "";
+      friendLoading = false;
+      viewingFriend = null;
+      viewingFriendData = null;
       updateUndoUI();
     }
 
@@ -442,7 +497,6 @@
       screen.classList.remove("hidden");
       screen.innerHTML = `
         <div class="w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl p-6 space-y-5 my-auto">
-          <!-- Brand Header -->
           <div class="flex items-center gap-3">
             <div class="w-11 h-11 rounded-2xl bg-indigo-600 flex items-center justify-center font-bold text-white text-lg shadow-lg shadow-indigo-500/25">SB</div>
             <div>
@@ -451,7 +505,6 @@
             </div>
           </div>
 
-          <!-- Sign In / Create Account Switcher -->
           <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
             <button
               type="button"
@@ -465,10 +518,8 @@
             >Create Account</button>
           </div>
 
-          <!-- Inline Error / Status Message -->
           <div id="auth-error" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 font-medium"></div>
 
-          <!-- Auth Form -->
           <form onsubmit="${isRegister ? "handleRegisterSubmit(event)" : "handleLoginSubmit(event)"}" class="space-y-3.5">
             ${isRegister ? `
               <div>
@@ -590,7 +641,6 @@
           return;
         }
 
-        // If email confirmation is turned ON in Supabase, session will be null until verified
         if (!data.session) {
           showAuthError("Account created! Please check your email inbox to confirm your address, then sign in.");
           authMode = "login";
@@ -598,7 +648,6 @@
           return;
         }
 
-        // Build initial data (optionally copy old browser data into the cloud)
         let initialData = createDefaultState();
         if (migrateBox && migrateBox.checked && hasUnmigratedLegacyData()) {
           try {
@@ -666,7 +715,7 @@
       resetSessionViewState();
 
       if (seedData) {
-        state = seedData;
+        state = mergeLoadedState(seedData);
         saveState();
       } else {
         const cloudData = await loadFromCloud(activeUserId);
@@ -674,7 +723,6 @@
           state = mergeLoadedState(cloudData);
         } else {
           state = loadState(activeUserEmail);
-          // Push local data to cloud so this user gets their first row
           scheduleCloudSave();
         }
       }
@@ -682,15 +730,12 @@
       renderAccountUI();
       renderSidebar();
       renderCurrentTab();
+      refreshFriendsData(false);
     }
 
     async function logoutAccount() {
-      if (activeUserEmail) {
-        saveState();
-      }
-      if (supabaseClient) {
-        await supabaseClient.auth.signOut();
-      }
+      if (activeUserEmail) saveState();
+      if (supabaseClient) await supabaseClient.auth.signOut();
       activeUserId = "";
       activeUserEmail = "";
       activeUserDisplayName = "";
@@ -757,11 +802,11 @@
           resource: 1,
           person: 1
         },
-        thoughts: [],   // { id, text, category, date, timestamp }
-        tasks: [],      // { id, title, priority, date, done }
-        checkins: [],   // { id, mood, energy, date, timestamp }
-        habits: [],     // { id, name, completedDates: [] }
-        goals: [],      // { id, title, milestones: [{ title, done }] }
+        thoughts: [],   // { id, text, category, date, timestamp, isPublic }
+        tasks: [],      // { id, title, priority, date, done, isPublic }
+        checkins: [],   // { id, mood, energy, date, timestamp, isPublic }
+        habits: [],     // { id, name, completedDates: [], isPublic }
+        goals: [],      // { id, title, milestones: [{ title, done }], isPublic }
         resources: [],  // { id, title, author, source, category, status }
         people: [],     // { id, name, relation, specialDate, note, thanked, addedDate }
         dictionary: { ...STARTER_DICTIONARY },
@@ -771,7 +816,7 @@
           headline: "",
           bio: "",
           skills: [],
-          projects: []  // { title, description, link }
+          projects: []
         }
       };
     }
@@ -832,7 +877,7 @@
     }
 
     // =========================================================================
-    // 4. UI UTILITIES (ESCAPE HTML, TOASTS, SIDEBAR, CLIPBOARD, DOWNLOAD)
+    // 4. UI UTILITIES
     // =========================================================================
     function esc(str) {
       return String(str ?? "")
@@ -933,17 +978,21 @@
       if (!nav) return;
       nav.innerHTML = NAV_ITEMS.map(item => {
         const active = item.id === activeTab;
+        const badgeCount = item.id === "friends" ? incomingRequests.length : 0;
         return `
           <button
             onclick="switchTab('${item.id}')"
-            class="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-left font-medium transition ${
+            class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left font-medium transition ${
               active
                 ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
                 : "text-slate-300 hover:bg-slate-800 hover:text-white"
             }"
           >
-            <span class="text-base leading-none">${item.icon}</span>
-            <span class="truncate">${esc(item.label)}</span>
+            <span class="flex items-center gap-3 min-w-0">
+              <span class="text-base leading-none">${item.icon}</span>
+              <span class="truncate">${esc(item.label)}</span>
+            </span>
+            ${badgeCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shrink-0">${badgeCount}</span>` : ""}
           </button>
         `;
       }).join("");
@@ -952,6 +1001,11 @@
     function switchTab(tabId) {
       activeTab = tabId;
       toggleSidebar(false);
+      if (tabId === "friends") {
+        viewingFriend = null;
+        viewingFriendData = null;
+        refreshFriendsData(true);
+      }
       renderSidebar();
       renderCurrentTab();
     }
@@ -967,6 +1021,7 @@
 
       switch (activeTab) {
         case "dashboard": main.innerHTML = renderDashboard(); break;
+        case "friends": main.innerHTML = renderFriends(); break;
         case "thoughts": main.innerHTML = renderThoughts(); break;
         case "tasks": main.innerHTML = renderTasks(); break;
         case "tomorrow_tasks": main.innerHTML = renderTomorrowTasks(); break;
@@ -986,7 +1041,7 @@
     }
 
     // =========================================================================
-    // 6. SECTION 1: DAILY DASHBOARD
+    // 6. SECTION 1: DAILY DASHBOARD (With Public / Private Toggles)
     // =========================================================================
     function renderDashboard() {
       const today = getISTDateStr(0);
@@ -1005,6 +1060,9 @@
             <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">Your Daily Command Center</h3>
           </div>
           <div class="flex flex-wrap gap-2">
+            <button onclick="switchTab('friends')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
+              👥 Friends
+            </button>
             <button onclick="exportDailyDashboardTxt('${today}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
               📄 Export Today's Dashboard (.txt)
             </button>
@@ -1047,12 +1105,13 @@
               <div class="space-y-2">
                 <p class="text-xs font-semibold text-rose-400 uppercase tracking-wide">Overdue (${overdueTasks.length})</p>
                 ${overdueTasks.map(t => `
-                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-rose-950/30 border border-rose-500/30">
-                    <div class="min-w-0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-rose-950/30 border border-rose-500/30">
+                    <div class="min-w-0 flex-1">
                       <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
                       <p class="text-[11px] text-rose-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${visibilityToggleBtn("task", t.id, t.isPublic)}
                       ${priorityBadge(t.priority)}
                       <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">✓ Done</button>
                     </div>
@@ -1066,12 +1125,13 @@
               ${todayTasks.length === 0 ? `
                 <p class="text-sm text-slate-500 py-2">No tasks scheduled for today.</p>
               ` : todayTasks.map(t => `
-                <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                  <div class="min-w-0">
+                <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                  <div class="min-w-0 flex-1">
                     <p class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</p>
                     <p class="text-[11px] text-slate-500">[${esc(t.id)}]</p>
                   </div>
-                  <div class="flex items-center gap-2 shrink-0">
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    ${visibilityToggleBtn("task", t.id, t.isPublic)}
                     ${priorityBadge(t.priority)}
                     <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
                       ${t.done ? "Undo" : "✓ Done"}
@@ -1082,7 +1142,7 @@
             </div>
           </div>
 
-          <!-- All Upcoming Tasks (No Date Limit + Early Check-Off) -->
+          <!-- All Upcoming Tasks -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="font-bold text-white">📅 All Upcoming Tasks (${upcomingTasks.length})</h3>
@@ -1093,12 +1153,13 @@
             ` : `
               <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
                 ${upcomingTasks.map(t => `
-                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <div class="min-w-0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0 flex-1">
                       <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
                       <p class="text-[11px] text-indigo-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
                     </div>
-                    <div class="flex items-center gap-2 shrink-0">
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${visibilityToggleBtn("task", t.id, t.isPublic)}
                       ${priorityBadge(t.priority)}
                       <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">✓ Done</button>
                     </div>
@@ -1116,8 +1177,13 @@
             </div>
             <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
               ${todayCheckin ? `
-                <p class="text-xs text-slate-400">Today's Mood &amp; Energy (${esc(todayCheckin.timestamp)})</p>
-                <p class="text-sm font-semibold text-white mt-1">Mood: <span class="text-indigo-300">${esc(todayCheckin.mood)}</span> · Energy: <span class="text-emerald-300">${todayCheckin.energy}/10</span></p>
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <p class="text-xs text-slate-400">Today's Mood &amp; Energy (${esc(todayCheckin.timestamp)})</p>
+                    <p class="text-sm font-semibold text-white mt-1">Mood: <span class="text-indigo-300">${esc(todayCheckin.mood)}</span> · Energy: <span class="text-emerald-300">${todayCheckin.energy}/10</span></p>
+                  </div>
+                  ${visibilityToggleBtn("checkin", todayCheckin.id, todayCheckin.isPublic)}
+                </div>
               ` : `
                 <div class="flex items-center justify-between gap-2">
                   <p class="text-sm text-slate-400">No check-in logged today yet.</p>
@@ -1132,14 +1198,17 @@
                 const done = h.completedDates.includes(today);
                 const streak = calculateStreak(h.completedDates);
                 return `
-                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
-                    <div class="min-w-0">
+                  <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0 flex-1">
                       <p class="text-sm font-medium text-white truncate">${esc(h.name)}</p>
                       <p class="text-[11px] text-amber-300">🔥 ${streak} day streak</p>
                     </div>
-                    <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${done ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
-                      ${done ? "✓ Done" : "Mark Done"}
-                    </button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${visibilityToggleBtn("habit", h.id, h.isPublic)}
+                      <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${done ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
+                        ${done ? "✓ Done" : "Mark Done"}
+                      </button>
+                    </div>
                   </div>
                 `;
               }).join("")}
@@ -1164,7 +1233,10 @@
                     <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
                       <div class="flex items-center justify-between gap-2 text-sm">
                         <span class="font-medium text-white truncate">${esc(g.title)}</span>
-                        <span class="text-xs font-semibold text-indigo-300 shrink-0">${pct}% (${done}/${total})</span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          ${visibilityToggleBtn("goal", g.id, g.isPublic)}
+                          <span class="text-xs font-semibold text-indigo-300">${pct}% (${done}/${total})</span>
+                        </div>
                       </div>
                       <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                         <div class="h-full bg-indigo-500 rounded-full transition-all" style="width:${pct}%"></div>
@@ -1188,6 +1260,364 @@
           ` : `
             <div class="space-y-2.5">
               ${todayThoughts.map(th => `
+                <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-mono text-indigo-400">[${esc(th.id)}]</span>
+                      <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(th.category)}</span>
+                      <span class="text-slate-500">${esc(th.timestamp)}</span>
+                    </div>
+                    ${visibilityToggleBtn("thought", th.id, th.isPublic)}
+                  </div>
+                  <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </section>
+      `;
+    }
+
+    // =========================================================================
+    // 7. NEW SECTION: FRIENDS & SHARED PUBLIC DAILY DASHBOARD
+    // =========================================================================
+    async function refreshFriendsData(rerender = false) {
+      if (!supabaseClient || !activeUserId) return;
+      try {
+        const { data: rows, error } = await supabaseClient
+          .from("friendships")
+          .select("id, requester_id, addressee_id, status")
+          .or(`requester_id.eq.${activeUserId},addressee_id.eq.${activeUserId}`);
+
+        if (error) throw error;
+        const list = rows || [];
+        const otherIds = [...new Set(
+          list.map(r => (r.requester_id === activeUserId ? r.addressee_id : r.requester_id))
+        )];
+
+        let profileMap = {};
+        if (otherIds.length > 0) {
+          const { data: profs } = await supabaseClient
+            .from("profiles")
+            .select("id, email, display_name")
+            .in("id", otherIds);
+          (profs || []).forEach(p => { profileMap[p.id] = p; });
+        }
+
+        friendsList = [];
+        incomingRequests = [];
+        outgoingRequests = [];
+
+        list.forEach(r => {
+          const isRequester = r.requester_id === activeUserId;
+          const otherId = isRequester ? r.addressee_id : r.requester_id;
+          const prof = profileMap[otherId] || { id: otherId, email: "Unknown user", display_name: "User" };
+          const entry = {
+            friendshipId: r.id,
+            id: otherId,
+            email: prof.email,
+            displayName: prof.display_name || prof.email.split("@")[0]
+          };
+
+          if (r.status === "accepted") {
+            friendsList.push(entry);
+          } else if (isRequester) {
+            outgoingRequests.push(entry);
+          } else {
+            incomingRequests.push(entry);
+          }
+        });
+
+        renderSidebar();
+        if (rerender && activeTab === "friends") renderCurrentTab();
+      } catch (err) {
+        console.error("Failed to refresh friends:", err);
+      }
+    }
+
+    async function searchFriendByEmail(e) {
+      e.preventDefault();
+      friendSearchError = "";
+      friendSearchResult = null;
+      const input = document.getElementById("friend-search-input");
+      const query = (input ? input.value : "").trim().toLowerCase();
+      friendSearchQuery = query;
+
+      if (!isValidEmail(query)) {
+        friendSearchError = "Please enter a full valid email address (e.g. friend@gmail.com).";
+        renderCurrentTab();
+        return;
+      }
+      if (query === activeUserEmail) {
+        friendSearchError = "That's your own account email!";
+        renderCurrentTab();
+        return;
+      }
+
+      friendLoading = true;
+      renderCurrentTab();
+      try {
+        const { data, error } = await supabaseClient.rpc("find_user_by_email", { search_email: query });
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          friendSearchError = `No SecondBrain account found for "${query}". Make sure they have signed up!`;
+        } else {
+          friendSearchResult = data[0];
+        }
+      } catch (err) {
+        friendSearchError = `Search failed: ${err.message}`;
+      } finally {
+        friendLoading = false;
+        renderCurrentTab();
+      }
+    }
+
+    async function sendFriendRequest(addresseeId, email) {
+      try {
+        const { error } = await supabaseClient
+          .from("friendships")
+          .insert({
+            requester_id: activeUserId,
+            addressee_id: addresseeId,
+            status: "pending"
+          });
+        if (error) throw error;
+        friendSearchResult = null;
+        friendSearchQuery = "";
+        showToast(`Friend request sent to ${email}!`);
+        await refreshFriendsData(true);
+      } catch (err) {
+        showToast(`Could not send request: ${err.message}`, "error");
+      }
+    }
+
+    async function acceptFriendRequest(friendshipId, name) {
+      try {
+        const { error } = await supabaseClient
+          .from("friendships")
+          .update({ status: "accepted" })
+          .eq("id", friendshipId);
+        if (error) throw error;
+        showToast(`You and ${name} are now friends!`);
+        await refreshFriendsData(true);
+      } catch (err) {
+        showToast(`Could not accept request: ${err.message}`, "error");
+      }
+    }
+
+    async function removeFriendship(friendshipId, label = "removed") {
+      try {
+        const { error } = await supabaseClient
+          .from("friendships")
+          .delete()
+          .eq("id", friendshipId);
+        if (error) throw error;
+        showToast(`Friendship ${label}.`, "info");
+        await refreshFriendsData(true);
+      } catch (err) {
+        showToast(`Action failed: ${err.message}`, "error");
+      }
+    }
+
+    async function openFriendDashboard(friendId) {
+      const friend = friendsList.find(f => f.id === friendId);
+      if (!friend) return;
+      viewingFriend = friend;
+      viewingFriendData = null;
+      friendLoading = true;
+      renderCurrentTab();
+
+      try {
+        const { data, error } = await supabaseClient.rpc("get_friend_dashboard", { friend_uid: friendId });
+        if (error) throw error;
+        if (!data) {
+          showToast("You are no longer friends with this user.", "error");
+          viewingFriend = null;
+        } else {
+          viewingFriendData = data;
+        }
+      } catch (err) {
+        showToast(`Could not load friend's dashboard: ${err.message}`, "error");
+        viewingFriend = null;
+      } finally {
+        friendLoading = false;
+        renderCurrentTab();
+      }
+    }
+
+    function closeFriendDashboard() {
+      viewingFriend = null;
+      viewingFriendData = null;
+      renderCurrentTab();
+    }
+
+    function renderFriendDashboardView() {
+      const f = viewingFriend;
+      const d = viewingFriendData;
+      const today = getISTDateStr(0);
+
+      if (friendLoading || !d) {
+        return `
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3">
+            <p class="text-sm text-indigo-300 animate-pulse">Loading ${esc(f.displayName)}'s public Daily Dashboard...</p>
+            <button onclick="closeFriendDashboard()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">← Back to Friends</button>
+          </div>
+        `;
+      }
+
+      const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+      const thoughts = Array.isArray(d.thoughts) ? d.thoughts : [];
+      const checkins = Array.isArray(d.checkins) ? d.checkins : [];
+      const habits = Array.isArray(d.habits) ? d.habits : [];
+      const goals = Array.isArray(d.goals) ? d.goals : [];
+
+      const overdueTasks = tasks.filter(t => !t.done && t.date < today).sort((a, b) => a.date.localeCompare(b.date));
+      const todayTasks = tasks.filter(t => t.date === today);
+      const upcomingTasks = tasks.filter(t => !t.done && t.date > today).sort((a, b) => a.date.localeCompare(b.date));
+      const todayCheckin = [...checkins].reverse().find(c => c.date === today);
+      const todayThoughts = thoughts.filter(th => th.date === today).slice().reverse();
+      const habitsDoneToday = habits.filter(h => Array.isArray(h.completedDates) && h.completedDates.includes(today)).length;
+
+      return `
+        <section class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-indigo-500/30 rounded-2xl p-4">
+          <div>
+            <p class="text-xs text-emerald-400 font-semibold uppercase tracking-wider">🌐 Public Dashboard · Read-Only</p>
+            <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">${esc(f.displayName)} <span class="text-xs font-normal text-slate-400">(${esc(f.email)})</span></h3>
+          </div>
+          <div class="flex gap-2">
+            <button onclick="openFriendDashboard('${esc(f.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
+            <button onclick="closeFriendDashboard()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">← Back to Friends</button>
+          </div>
+        </section>
+
+        <!-- Summary KPI Cards -->
+        <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Public Overdue</p>
+            <p class="text-2xl font-bold mt-1 ${overdueTasks.length ? "text-rose-400" : "text-emerald-400"}">${overdueTasks.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Today's Public Tasks</p>
+            <p class="text-2xl font-bold text-white mt-1">${todayTasks.filter(t => t.done).length}/${todayTasks.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Public Habits Today</p>
+            <p class="text-2xl font-bold text-indigo-400 mt-1">${habitsDoneToday}/${habits.length}</p>
+          </div>
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
+            <p class="text-xs text-slate-400">Today's Public Thoughts</p>
+            <p class="text-2xl font-bold text-amber-300 mt-1">${todayThoughts.length}</p>
+          </div>
+        </section>
+
+        <!-- Main Grid -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white">✅ Today's &amp; Overdue Public Tasks</h3>
+            ${overdueTasks.length > 0 ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-rose-400 uppercase tracking-wide">Overdue (${overdueTasks.length})</p>
+                ${overdueTasks.map(t => `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-rose-950/30 border border-rose-500/30">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
+                      <p class="text-[11px] text-rose-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
+                    </div>
+                    ${priorityBadge(t.priority)}
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+            <div class="space-y-2">
+              <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Today (${todayTasks.length})</p>
+              ${todayTasks.length === 0 ? `<p class="text-sm text-slate-500">No public tasks for today.</p>` : todayTasks.map(t => `
+                <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</p>
+                    <p class="text-[11px] text-slate-500">[${esc(t.id)}] · ${t.done ? "Completed" : "Pending"}</p>
+                  </div>
+                  ${priorityBadge(t.priority)}
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white">📅 All Upcoming Public Tasks (${upcomingTasks.length})</h3>
+            ${upcomingTasks.length === 0 ? `<p class="text-sm text-slate-500">No public upcoming tasks.</p>` : `
+              <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
+                ${upcomingTasks.map(t => `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(t.title)}</p>
+                      <p class="text-[11px] text-indigo-300">Due ${esc(t.date)} · [${esc(t.id)}]</p>
+                    </div>
+                    ${priorityBadge(t.priority)}
+                  </div>
+                `).join("")}
+              </div>
+            `}
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white">🌤️ Public Check-In &amp; 🔥 Habits</h3>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              ${todayCheckin ? `
+                <p class="text-xs text-slate-400">Mood &amp; Energy (${esc(todayCheckin.timestamp)})</p>
+                <p class="text-sm font-semibold text-white mt-1">Mood: <span class="text-indigo-300">${esc(todayCheckin.mood)}</span> · Energy: <span class="text-emerald-300">${todayCheckin.energy}/10</span></p>
+              ` : `<p class="text-sm text-slate-500">No public check-in logged today.</p>`}
+            </div>
+            <div class="space-y-2">
+              ${habits.length === 0 ? `<p class="text-sm text-slate-500">No public habits shared.</p>` : habits.map(h => {
+                const dates = Array.isArray(h.completedDates) ? h.completedDates : [];
+                const done = dates.includes(today);
+                const streak = calculateStreak(dates);
+                return `
+                  <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
+                    <div class="min-w-0">
+                      <p class="text-sm font-medium text-white truncate">${esc(h.name)}</p>
+                      <p class="text-[11px] text-amber-300">🔥 ${streak} day streak</p>
+                    </div>
+                    <span class="px-2.5 py-1 rounded-lg text-xs font-semibold ${done ? "bg-emerald-600/30 text-emerald-300" : "bg-slate-800 text-slate-400"}">
+                      ${done ? "✓ Done" : "Not yet"}
+                    </span>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          </div>
+
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white">🎯 Public Goals Progress</h3>
+            ${goals.length === 0 ? `<p class="text-sm text-slate-500">No public goals shared.</p>` : `
+              <div class="space-y-3">
+                ${goals.map(g => {
+                  const ms = Array.isArray(g.milestones) ? g.milestones : [];
+                  const total = ms.length;
+                  const done = ms.filter(m => m.done).length;
+                  const pct = total ? Math.round((done / total) * 100) : 0;
+                  return `
+                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                      <div class="flex items-center justify-between gap-2 text-sm">
+                        <span class="font-medium text-white truncate">${esc(g.title)}</span>
+                        <span class="text-xs font-semibold text-indigo-300 shrink-0">${pct}% (${done}/${total})</span>
+                      </div>
+                      <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full bg-indigo-500 rounded-full transition-all" style="width:${pct}%"></div>
+                      </div>
+                    </div>
+                  `;
+                }).join("")}
+              </div>
+            `}
+          </div>
+        </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <h3 class="font-bold text-white">💭 Today's Public Thoughts (${todayThoughts.length})</h3>
+          ${todayThoughts.length === 0 ? `<p class="text-sm text-slate-500">No public thoughts shared today.</p>` : `
+            <div class="space-y-2.5">
+              ${todayThoughts.map(th => `
                 <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
                   <div class="flex flex-wrap items-center gap-2 text-xs">
                     <span class="font-mono text-indigo-400">[${esc(th.id)}]</span>
@@ -1203,8 +1633,129 @@
       `;
     }
 
+    function renderFriends() {
+      if (viewingFriend) {
+        return renderFriendDashboardView();
+      }
+
+      const existingIds = new Set([
+        ...friendsList.map(f => f.id),
+        ...incomingRequests.map(f => f.id),
+        ...outgoingRequests.map(f => f.id)
+      ]);
+      const resultAlreadyConnected = friendSearchResult && existingIds.has(friendSearchResult.id);
+
+      return `
+        <!-- Search by exact email -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 class="font-bold text-white">🔍 Find a Friend by Gmail / Email ID</h3>
+              <p class="text-xs text-slate-400 mt-0.5">Both users must confirm before seeing each other's Public Daily Dashboard.</p>
+            </div>
+            <button onclick="refreshFriendsData(true)" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
+          </div>
+          <form onsubmit="searchFriendByEmail(event)" class="flex flex-col sm:flex-row gap-2.5">
+            <input
+              id="friend-search-input"
+              type="email"
+              required
+              value="${esc(friendSearchQuery)}"
+              placeholder="friend@gmail.com"
+              class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+            />
+            <button type="submit" ${friendLoading ? "disabled" : ""} class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition disabled:opacity-50 shrink-0">
+              ${friendLoading ? "Searching..." : "Search User"}
+            </button>
+          </form>
+
+          ${friendSearchError ? `
+            <p class="text-xs text-rose-300 bg-rose-950/40 border border-rose-500/30 rounded-xl px-3.5 py-2.5">${esc(friendSearchError)}</p>
+          ` : ""}
+
+          ${friendSearchResult ? `
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-indigo-500/40 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-bold text-white">${esc(friendSearchResult.display_name || friendSearchResult.email)}</p>
+                <p class="text-xs text-slate-400">${esc(friendSearchResult.email)}</p>
+              </div>
+              ${resultAlreadyConnected ? `
+                <span class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300 font-semibold">Already connected / pending</span>
+              ` : `
+                <button onclick="sendFriendRequest('${esc(friendSearchResult.id)}', '${esc(friendSearchResult.email)}')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
+                  + Send Request
+                </button>
+              `}
+            </div>
+          ` : ""}
+        </section>
+
+        <!-- Incoming Friend Requests -->
+        ${incomingRequests.length > 0 ? `
+          <section class="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
+            <h3 class="font-bold text-amber-300">📩 Incoming Friend Requests (${incomingRequests.length})</h3>
+            <div class="space-y-2">
+              ${incomingRequests.map(req => `
+                <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p class="text-sm font-bold text-white">${esc(req.displayName)}</p>
+                    <p class="text-xs text-slate-400">${esc(req.email)}</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button onclick="acceptFriendRequest('${esc(req.friendshipId)}', '${esc(req.displayName)}')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">✓ Accept</button>
+                    <button onclick="removeFriendship('${esc(req.friendshipId)}', 'declined')" class="px-3.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Decline</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        ` : ""}
+
+        <!-- Accepted Friends List -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">👥 Your Friends (${friendsList.length})</h3>
+          ${friendsList.length === 0 ? `
+            <p class="text-sm text-slate-500">No friends added yet. Search a friend's email above to send a request!</p>
+          ` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${friendsList.map(f => `
+                <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-bold text-white truncate">${esc(f.displayName)}</p>
+                    <p class="text-xs text-slate-400 truncate">${esc(f.email)}</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button onclick="openFriendDashboard('${esc(f.id)}')" class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">View Dashboard</button>
+                    <button onclick="removeFriendship('${esc(f.friendshipId)}', 'removed')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Remove</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </section>
+
+        <!-- Outgoing Requests -->
+        ${outgoingRequests.length > 0 ? `
+          <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+            <h3 class="font-bold text-slate-300 text-sm">⏳ Sent Requests Pending (${outgoingRequests.length})</h3>
+            <div class="space-y-2">
+              ${outgoingRequests.map(req => `
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-medium text-white truncate">${esc(req.displayName)}</p>
+                    <p class="text-xs text-slate-400 truncate">${esc(req.email)}</p>
+                  </div>
+                  <button onclick="removeFriendship('${esc(req.friendshipId)}', 'cancelled')" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 shrink-0">Cancel</button>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        ` : ""}
+      `;
+    }
+
     // =========================================================================
-    // 7. SECTION 2: THOUGHTS
+    // 8. SECTION: THOUGHTS (With Public / Private Selector & Toggle)
     // =========================================================================
     function renderThoughts() {
       const filtered = state.thoughts
@@ -1217,9 +1768,12 @@
           <h3 class="font-bold text-white">💭 Capture a New Thought</h3>
           <textarea id="thought-text" rows="3" required placeholder="Write an idea, reflection, or lesson learned..." class="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"></textarea>
           <div class="flex flex-wrap items-center justify-between gap-3">
-            <select id="thought-category" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
-              ${THOUGHT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
-            </select>
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="thought-category" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                ${THOUGHT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+              </select>
+              ${visibilitySelectHtml("thought-visibility")}
+            </div>
             <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Thought</button>
           </div>
         </form>
@@ -1245,7 +1799,10 @@
                 </div>
                 <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
               </div>
-              <button onclick="deleteThought('${th.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0 self-start">Delete</button>
+              <div class="flex items-center gap-2 shrink-0 self-start">
+                ${visibilityToggleBtn("thought", th.id, th.isPublic)}
+                <button onclick="deleteThought('${th.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              </div>
             </div>
           `).join("")}
         </section>
@@ -1257,16 +1814,18 @@
       const text = document.getElementById("thought-text").value.trim();
       if (!text) return;
       const category = document.getElementById("thought-category").value;
+      const isPublic = readVisibilitySelect("thought-visibility");
       const id = `T${state.counters.thought++}`;
       state.thoughts.push({
         id,
         text,
         category,
         date: getISTDateStr(0),
-        timestamp: getISTTimeStr()
+        timestamp: getISTTimeStr(),
+        isPublic
       });
       saveState();
-      showToast(`Saved thought [${id}]`);
+      showToast(`Saved ${isPublic ? "public" : "private"} thought [${id}]`);
       renderCurrentTab();
     }
 
@@ -1281,7 +1840,7 @@
     }
 
     // =========================================================================
-    // 8. SECTION 3: TASKS
+    // 9. SECTION: TASKS (With Privacy Selector, Toggle & Inline Reschedule)
     // =========================================================================
     function renderTasks() {
       const today = getISTDateStr(0);
@@ -1294,12 +1853,13 @@
       return `
         <form onsubmit="addTask(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">✅ Add a New Task</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-5 gap-3">
             <input id="task-title" type="text" required placeholder="What needs to get done?" class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
             <select id="task-priority" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
               ${PRIORITIES.map(p => `<option value="${p}" ${p === "Medium" ? "selected" : ""}>${p} Priority</option>`).join("")}
             </select>
             <input id="task-date" type="date" value="${today}" required class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200" />
+            ${visibilitySelectHtml("task-visibility")}
           </div>
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Task</button>
         </form>
@@ -1323,7 +1883,7 @@
           ` : filtered.map(t => {
             const isOverdue = !t.done && t.date < today;
             return `
-              <div class="bg-slate-900 border ${isOverdue ? "border-rose-500/40" : "border-slate-800"} rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="bg-slate-900 border ${isOverdue ? "border-rose-500/40" : "border-slate-800"} rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div class="min-w-0">
                   <div class="flex flex-wrap items-center gap-2">
                     <span class="font-mono text-xs text-indigo-400">[${esc(t.id)}]</span>
@@ -1332,7 +1892,15 @@
                   </div>
                   <p class="text-xs mt-1 ${isOverdue ? "text-rose-400 font-medium" : "text-slate-400"}">Due: ${esc(t.date)}${isOverdue ? " (Overdue)" : ""}</p>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <input
+                    type="date"
+                    value="${esc(t.date)}"
+                    title="Reschedule task date"
+                    onchange="rescheduleTask('${t.id}', this.value)"
+                    class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
+                  />
+                  ${visibilityToggleBtn("task", t.id, t.isPublic)}
                   <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
                     ${t.done ? "Mark Pending" : "✓ Done"}
                   </button>
@@ -1351,10 +1919,21 @@
       if (!title) return;
       const priority = document.getElementById("task-priority").value;
       const date = document.getElementById("task-date").value || getISTDateStr(0);
+      const isPublic = readVisibilitySelect("task-visibility");
       const id = `K${state.counters.task++}`;
-      state.tasks.push({ id, title, priority, date, done: false });
+      state.tasks.push({ id, title, priority, date, done: false, isPublic });
       saveState();
-      showToast(`Added task [${id}]`);
+      showToast(`Added ${isPublic ? "public" : "private"} task [${id}]`);
+      renderCurrentTab();
+    }
+
+    function rescheduleTask(id, newDate) {
+      if (!newDate) return;
+      const t = state.tasks.find(x => x.id === id);
+      if (!t) return;
+      t.date = newDate;
+      saveState();
+      showToast(`Rescheduled [${id}] to ${newDate}`, "info");
       renderCurrentTab();
     }
 
@@ -1378,7 +1957,7 @@
     }
 
     // =========================================================================
-    // 9. SECTION 4: TASKS FOR TOMORROW
+    // 10. SECTION: TASKS FOR TOMORROW
     // =========================================================================
     function renderTomorrowTasks() {
       const today = getISTDateStr(0);
@@ -1401,11 +1980,12 @@
 
         <form onsubmit="addTomorrowTask(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white text-sm sm:text-base">➕ Add Task for Tomorrow (${esc(tomorrow)})</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <input id="tomorrow-task-title" type="text" required placeholder="What will make tomorrow a win?" class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
             <select id="tomorrow-task-priority" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
               ${PRIORITIES.map(p => `<option value="${p}" ${p === "Medium" ? "selected" : ""}>${p} Priority</option>`).join("")}
             </select>
+            ${visibilitySelectHtml("tomorrow-task-visibility")}
           </div>
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add to Tomorrow</button>
         </form>
@@ -1421,7 +2001,8 @@
                 <span class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} break-words">${esc(t.title)}</span>
                 ${priorityBadge(t.priority)}
               </div>
-              <div class="flex items-center gap-2 shrink-0">
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                ${visibilityToggleBtn("task", t.id, t.isPublic)}
                 <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
                   ${t.done ? "Undo" : "✓ Done Early"}
                 </button>
@@ -1439,14 +2020,17 @@
             </div>
             <div class="space-y-2">
               ${todayPending.map(t => `
-                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
-                  <div class="min-w-0">
+                <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0 flex-1">
                     <p class="text-sm text-white truncate">${esc(t.title)}</p>
                     <p class="text-[11px] text-slate-500">[${esc(t.id)}] · ${esc(t.priority)} Priority</p>
                   </div>
-                  <button onclick="moveTaskToTomorrow('${t.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-xs font-semibold shrink-0">
-                    Move to Tomorrow →
-                  </button>
+                  <div class="flex items-center gap-2 shrink-0">
+                    ${visibilityToggleBtn("task", t.id, t.isPublic)}
+                    <button onclick="moveTaskToTomorrow('${t.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-xs font-semibold">
+                      Move to Tomorrow →
+                    </button>
+                  </div>
                 </div>
               `).join("")}
             </div>
@@ -1460,9 +2044,10 @@
       const title = document.getElementById("tomorrow-task-title").value.trim();
       if (!title) return;
       const priority = document.getElementById("tomorrow-task-priority").value;
+      const isPublic = readVisibilitySelect("tomorrow-task-visibility");
       const tomorrow = getISTDateStr(1);
       const id = `K${state.counters.task++}`;
-      state.tasks.push({ id, title, priority, date: tomorrow, done: false });
+      state.tasks.push({ id, title, priority, date: tomorrow, done: false, isPublic });
       saveState();
       showToast(`Scheduled [${id}] for tomorrow (${tomorrow})`);
       renderCurrentTab();
@@ -1479,14 +2064,14 @@
     }
 
     // =========================================================================
-    // 10. SECTION 5: DAILY CHECK-INS
+    // 11. SECTION: DAILY CHECK-INS (With Privacy Selector & Toggle)
     // =========================================================================
     function renderCheckins() {
       const list = state.checkins.slice().reverse();
       return `
         <form onsubmit="addCheckin(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <h3 class="font-bold text-white">🌤️ Log Today's Check-In</h3>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div>
               <label class="block text-xs text-slate-400 mb-1.5">How are you feeling?</label>
               <select id="checkin-mood" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
@@ -1497,6 +2082,10 @@
               <label class="block text-xs text-slate-400 mb-1.5">Energy Level: <span id="energy-val" class="text-indigo-400 font-bold">7</span>/10</label>
               <input id="checkin-energy" type="range" min="1" max="10" value="7" oninput="document.getElementById('energy-val').textContent=this.value" class="w-full accent-indigo-500 mt-2" />
             </div>
+            <div>
+              <label class="block text-xs text-slate-400 mb-1.5">Visibility</label>
+              <div class="flex">${visibilitySelectHtml("checkin-visibility")}</div>
+            </div>
           </div>
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Check-In</button>
         </form>
@@ -1505,12 +2094,15 @@
           ${list.length === 0 ? `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No check-ins logged yet.</div>
           ` : list.map(c => `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-center justify-between gap-3">
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p class="text-sm font-semibold text-white">Mood: <span class="text-indigo-300">${esc(c.mood)}</span> · Energy: <span class="text-emerald-300">${c.energy}/10</span></p>
                 <p class="text-xs text-slate-500 mt-0.5">[${esc(c.id)}] · ${esc(c.date)} · ${esc(c.timestamp)}</p>
               </div>
-              <button onclick="deleteCheckin('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              <div class="flex items-center gap-2 shrink-0">
+                ${visibilityToggleBtn("checkin", c.id, c.isPublic)}
+                <button onclick="deleteCheckin('${c.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+              </div>
             </div>
           `).join("")}
         </section>
@@ -1521,16 +2113,18 @@
       e.preventDefault();
       const mood = document.getElementById("checkin-mood").value;
       const energy = Number(document.getElementById("checkin-energy").value);
+      const isPublic = readVisibilitySelect("checkin-visibility");
       const id = `C${state.counters.checkin++}`;
       state.checkins.push({
         id,
         mood,
         energy,
         date: getISTDateStr(0),
-        timestamp: getISTTimeStr()
+        timestamp: getISTTimeStr(),
+        isPublic
       });
       saveState();
-      showToast(`Logged check-in [${id}]`);
+      showToast(`Logged ${isPublic ? "public" : "private"} check-in [${id}]`);
       renderCurrentTab();
     }
 
@@ -1545,7 +2139,7 @@
     }
 
     // =========================================================================
-    // 11. SECTION 6: BRAIN DUMP / WORRY JAR (100% EPHEMERAL & PRIVATE)
+    // 12. SECTION: BRAIN DUMP / WORRY JAR (ZERO STORAGE)
     // =========================================================================
     function renderBrainDump() {
       return `
@@ -1575,7 +2169,7 @@
 
             <div class="flex flex-wrap items-center justify-between gap-3">
               <p class="text-xs text-slate-500">
-                Released words are never stored in the cloud, <code class="text-slate-400">localStorage</code>, exports, or Undo.
+                Released words are not stored in the cloud, <code class="text-slate-400">localStorage</code>, exports, or Undo.
               </p>
               <div class="flex flex-wrap items-center gap-2.5">
                 <button type="button" onclick="saveBrainDumpAsThought()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
@@ -1656,21 +2250,21 @@
         text,
         category: "Personal",
         date: getISTDateStr(0),
-        timestamp: getISTTimeStr()
+        timestamp: getISTTimeStr(),
+        isPublic: false
       });
       input.value = "";
       saveState();
-      showToast(`Saved as Personal Thought [${id}]`);
+      showToast(`Saved as private Personal Thought [${id}]`);
     }
 
     // =========================================================================
-    // 12. SECTION 7: PEOPLE WHO MATTER
+    // 13. SECTION: PEOPLE WHO MATTER
     // =========================================================================
     function renderPeople() {
       let filtered = [...state.people];
       if (peopleFilter === "pending") filtered = filtered.filter(p => !p.thanked);
       else if (peopleFilter === "thanked") filtered = filtered.filter(p => p.thanked);
-
       filtered.sort((a, b) => Number(a.thanked) - Number(b.thanked) || b.addedDate.localeCompare(a.addedDate));
 
       return `
@@ -1746,15 +2340,7 @@
       const relation = document.getElementById("person-relation").value;
       const specialDate = document.getElementById("person-date").value || "";
       const id = `P${state.counters.person++}`;
-      state.people.push({
-        id,
-        name,
-        relation,
-        specialDate,
-        note,
-        thanked: false,
-        addedDate: getISTDateStr(0)
-      });
+      state.people.push({ id, name, relation, specialDate, note, thanked: false, addedDate: getISTDateStr(0) });
       saveState();
       showToast(`Saved note for ${name} [${id}]`);
       renderCurrentTab();
@@ -1780,13 +2366,14 @@
     }
 
     // =========================================================================
-    // 13. SECTION 8: HABITS
+    // 14. SECTION: HABITS (With Privacy Selector & Toggle)
     // =========================================================================
     function renderHabits() {
       const today = getISTDateStr(0);
       return `
         <form onsubmit="addHabit(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col sm:flex-row gap-3">
           <input id="habit-name" type="text" required placeholder="New daily habit (e.g. Read 15 mins, Code 30 mins)..." class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          ${visibilitySelectHtml("habit-visibility")}
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition shrink-0">Add Habit</button>
         </form>
 
@@ -1797,12 +2384,13 @@
             const doneToday = h.completedDates.includes(today);
             const streak = calculateStreak(h.completedDates);
             return `
-              <div class="bg-slate-900 border ${doneToday ? "border-emerald-500/40" : "border-slate-800"} rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div class="min-w-0">
+              <div class="bg-slate-900 border ${doneToday ? "border-emerald-500/40" : "border-slate-800"} rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0 flex-1">
                   <p class="text-sm font-bold text-white truncate">${esc(h.name)}</p>
                   <p class="text-xs text-amber-300 mt-0.5">🔥 ${streak} day streak · Total: ${h.completedDates.length} days</p>
                 </div>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${visibilityToggleBtn("habit", h.id, h.isPublic)}
                   <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${doneToday ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
                     ${doneToday ? "✓ Done Today" : "Log Today"}
                   </button>
@@ -1819,10 +2407,11 @@
       e.preventDefault();
       const name = document.getElementById("habit-name").value.trim();
       if (!name) return;
+      const isPublic = readVisibilitySelect("habit-visibility");
       const id = `H${state.counters.habit++}`;
-      state.habits.push({ id, name, completedDates: [] });
+      state.habits.push({ id, name, completedDates: [], isPublic });
       saveState();
-      showToast(`Added habit [${id}]`);
+      showToast(`Added ${isPublic ? "public" : "private"} habit [${id}]`);
       renderCurrentTab();
     }
 
@@ -1853,7 +2442,7 @@
     }
 
     // =========================================================================
-    // 14. SECTION 9: GOALS & MILESTONES (WITH DIRECT STEP REMOVAL + UNDO)
+    // 15. SECTION: GOALS & MILESTONES (With Privacy Selector & Toggle)
     // =========================================================================
     function renderGoals() {
       return `
@@ -1861,7 +2450,10 @@
           <h3 class="font-bold text-white">🎯 Create a New Goal</h3>
           <input id="goal-title" type="text" required placeholder="Goal title (e.g. Build & publish SecondBrain app)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
           <input id="goal-steps" type="text" placeholder="Initial milestone steps (comma-separated, optional)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
-          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Goal</button>
+          <div class="flex flex-wrap items-center gap-3">
+            ${visibilitySelectHtml("goal-visibility")}
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Goal</button>
+          </div>
         </form>
 
         <section class="space-y-4">
@@ -1878,7 +2470,8 @@
                     <span class="font-mono text-xs text-indigo-400">[${esc(g.id)}]</span>
                     <h4 class="text-base font-bold text-white inline ml-1">${esc(g.title)}</h4>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex flex-wrap items-center gap-2">
+                    ${visibilityToggleBtn("goal", g.id, g.isPublic)}
                     <span class="text-xs font-semibold text-indigo-300">${pct}% (${done}/${total})</span>
                     <button onclick="deleteGoal('${g.id}')" class="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete Goal</button>
                   </div>
@@ -1897,12 +2490,7 @@
                         <input type="checkbox" ${m.done ? "checked" : ""} onchange="toggleGoalStep('${g.id}', ${idx})" class="w-4 h-4 accent-indigo-500 rounded shrink-0" />
                         <span class="text-sm ${m.done ? "line-through text-slate-500" : "text-slate-200"} break-words">${esc(m.title)}</span>
                       </label>
-                      <button
-                        type="button"
-                        onclick="removeGoalStep('${g.id}', ${idx})"
-                        title="Remove this step"
-                        class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-bold shrink-0 transition"
-                      >✕</button>
+                      <button type="button" onclick="removeGoalStep('${g.id}', ${idx})" title="Remove this step" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-bold shrink-0 transition">✕</button>
                     </div>
                   `).join("")}
                 </div>
@@ -1923,13 +2511,14 @@
       const title = document.getElementById("goal-title").value.trim();
       if (!title) return;
       const stepsRaw = document.getElementById("goal-steps").value.trim();
+      const isPublic = readVisibilitySelect("goal-visibility");
       const milestones = stepsRaw
         ? stepsRaw.split(",").map(s => s.trim()).filter(Boolean).map(s => ({ title: s, done: false }))
         : [];
       const id = `G${state.counters.goal++}`;
-      state.goals.push({ id, title, milestones });
+      state.goals.push({ id, title, milestones, isPublic });
       saveState();
-      showToast(`Created goal [${id}]`);
+      showToast(`Created ${isPublic ? "public" : "private"} goal [${id}]`);
       renderCurrentTab();
     }
 
@@ -1976,7 +2565,7 @@
     }
 
     // =========================================================================
-    // 15. SECTION 10: RESOURCES
+    // 16. SECTION: RESOURCES
     // =========================================================================
     function renderResources() {
       const filtered = state.resources.filter(r => resourceFilter === "All" || r.category === resourceFilter).slice().reverse();
@@ -2066,7 +2655,7 @@
     }
 
     // =========================================================================
-    // 16. SECTION 11: WORD VAULT (DICTIONARY)
+    // 17. SECTION: WORD VAULT (DICTIONARY)
     // =========================================================================
     function renderDictionaryResultsMarkup() {
       const q = dictSearchQuery.trim().toLowerCase();
@@ -2116,12 +2705,8 @@
             class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
           />
           <div class="flex gap-2 shrink-0">
-            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">
-              🔍 Search
-            </button>
-            <button type="button" onclick="clearDictionarySearch()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">
-              Clear
-            </button>
+            <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">🔍 Search</button>
+            <button type="button" onclick="clearDictionarySearch()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">Clear</button>
           </div>
         </form>
 
@@ -2136,22 +2721,15 @@
       const input = document.getElementById("dict-search-input");
       dictSearchQuery = input ? input.value : "";
       const container = document.getElementById("dict-results-container");
-      if (container) {
-        container.innerHTML = renderDictionaryResultsMarkup();
-      }
+      if (container) container.innerHTML = renderDictionaryResultsMarkup();
     }
 
     function clearDictionarySearch() {
       dictSearchQuery = "";
       const input = document.getElementById("dict-search-input");
-      if (input) {
-        input.value = "";
-        input.focus();
-      }
+      if (input) { input.value = ""; input.focus(); }
       const container = document.getElementById("dict-results-container");
-      if (container) {
-        container.innerHTML = renderDictionaryResultsMarkup();
-      }
+      if (container) container.innerHTML = renderDictionaryResultsMarkup();
     }
 
     function addDictionaryWord(e) {
@@ -2176,7 +2754,7 @@
     }
 
     // =========================================================================
-    // 17. SECTION 12: FREE SMART ASSISTANT (NO API KEY NEEDED)
+    // 18. SECTION: SMART ASSISTANT
     // =========================================================================
     function renderAIAssistant() {
       const quickPrompts = [
@@ -2197,9 +2775,7 @@
 
         <div class="flex flex-wrap gap-2">
           ${quickPrompts.map(q => `
-            <button onclick="sendQuickPrompt('${esc(q)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition">
-              ${esc(q)}
-            </button>
+            <button onclick="sendQuickPrompt('${esc(q)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition">${esc(q)}</button>
           `).join("")}
         </div>
 
@@ -2212,9 +2788,7 @@
           ` : state.aiChat.map(msg => `
             <div class="flex ${msg.role === "user" ? "justify-end" : "justify-start"}">
               <div class="max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap break-words ${
-                msg.role === "user"
-                  ? "bg-indigo-600 text-white"
-                  : "bg-slate-950 border border-slate-800 text-slate-200"
+                msg.role === "user" ? "bg-indigo-600 text-white" : "bg-slate-950 border border-slate-800 text-slate-200"
               }">
                 <div>${esc(msg.text)}</div>
                 <div class="text-[10px] mt-1.5 opacity-60">${esc(msg.timestamp || "")}</div>
@@ -2299,27 +2873,25 @@
       const lower = q.toLowerCase();
       const today = getISTDateStr(0);
 
-      // 1. Direct Commands: add task / add thought
       if (lower.startsWith("add task ")) {
         const title = q.slice(9).trim();
         if (title) {
           const id = `K${state.counters.task++}`;
-          state.tasks.push({ id, title, priority: "Medium", date: today, done: false });
+          state.tasks.push({ id, title, priority: "Medium", date: today, done: false, isPublic: false });
           saveState();
-          return `✅ Added task [${id}]: "${title}" for today (${today}).`;
+          return `✅ Added private task [${id}]: "${title}" for today (${today}).`;
         }
       }
       if (lower.startsWith("add thought ")) {
         const text = q.slice(12).trim();
         if (text) {
           const id = `T${state.counters.thought++}`;
-          state.thoughts.push({ id, text, category: "General", date: today, timestamp: getISTTimeStr() });
+          state.thoughts.push({ id, text, category: "General", date: today, timestamp: getISTTimeStr(), isPublic: false });
           saveState();
-          return `💭 Saved thought [${id}]: "${text}".`;
+          return `💭 Saved private thought [${id}]: "${text}".`;
         }
       }
 
-      // 2. Offline SecondBrain Summary / Tasks / Habits / Goals
       if (lower.includes("summarize") || lower.includes("my day") || lower.includes("overdue")) {
         const overdue = state.tasks.filter(t => !t.done && t.date < today);
         const todayPending = state.tasks.filter(t => !t.done && t.date === today);
@@ -2355,17 +2927,13 @@
         return `🔥 Habit Streaks:\n${habitLines}\n\n🎯 Goals Progress:\n${goalLines}`;
       }
 
-      // 3. Offline Math Solver
       const mathRes = trySolveMath(q);
       if (mathRes) return mathRes;
 
-      // 4. Dictionary Lookup (Local Word Vault first, then Free Dictionary API)
       const defMatch = lower.match(/^(?:define|meaning of|what does)\s+([a-z-]+)(?:\s+mean)?\??$/i);
       if (defMatch) {
         const word = defMatch[1].toLowerCase();
-        if (state.dictionary[word]) {
-          return `📖 From your Word Vault — ${word}: ${state.dictionary[word]}`;
-        }
+        if (state.dictionary[word]) return `📖 From your Word Vault — ${word}: ${state.dictionary[word]}`;
         try {
           const resp = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`);
           if (resp.ok) {
@@ -2373,17 +2941,11 @@
             const def = data?.[0]?.meanings?.[0]?.definitions?.[0]?.definition;
             if (def) return `📖 Dictionary — ${word}: ${def}`;
           }
-        } catch (err) {
-          // fall through
-        }
+        } catch (err) {}
       }
 
-      // 5. Wikipedia Public REST API (No API Key Needed)
       try {
-        const topic = q
-          .replace(/^(what is|what are|who is|who was|explain|tell me about)\s+/i, "")
-          .replace(/\?+$/, "")
-          .trim();
+        const topic = q.replace(/^(what is|what are|who is|who was|explain|tell me about)\s+/i, "").replace(/\?+$/, "").trim();
         if (topic) {
           const searchResp = await fetch(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(topic)}&limit=1&namespace=0&format=json&origin=*`);
           if (searchResp.ok) {
@@ -2393,22 +2955,18 @@
               const sumResp = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(bestTitle)}`);
               if (sumResp.ok) {
                 const sumData = await sumResp.json();
-                if (sumData.extract) {
-                  return `🌐 ${sumData.title}:\n${sumData.extract}`;
-                }
+                if (sumData.extract) return `🌐 ${sumData.title}:\n${sumData.extract}`;
               }
             }
           }
         }
-      } catch (err) {
-        // offline fallback below
-      }
+      } catch (err) {}
 
       return `I couldn't find an online answer for "${q}" right now (you might be offline). You can always ask me to:\n• "Summarize my day"\n• "Prioritize my pending tasks"\n• "Check my habit streaks & goals"\n• Solve math like "15% of 200" or "(12 * 8) + 4"\n• Run "add task ..." or "add thought ..."`;
     }
 
     // =========================================================================
-    // 18. SECTION 13: PORTFOLIO BUILDER
+    // 19. SECTION: PORTFOLIO BUILDER
     // =========================================================================
     function renderPortfolio() {
       const p = state.portfolio;
@@ -2513,7 +3071,7 @@
     }
 
     // =========================================================================
-    // 19. SECTION 14: SEARCH, STATS, CUSTOM-DATE .TXT EXPORT & .JSON BACKUP
+    // 20. SECTION: SEARCH, STATS & EXPORTS
     // =========================================================================
     function renderGlobalSearchResultsMarkup() {
       const q = globalSearchQuery.trim().toLowerCase();
@@ -2548,16 +3106,12 @@
       const wordCount = Object.keys(state.dictionary).length;
 
       return `
-        <!-- Global Search -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">🔍 Search Your Entire SecondBrain</h3>
           <input type="text" value="${esc(globalSearchQuery)}" oninput="updateGlobalSearchResults(this.value)" placeholder="Search thoughts, tasks, goals, resources, people, or dictionary..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
-          <div id="global-search-results">
-            ${renderGlobalSearchResultsMarkup()}
-          </div>
+          <div id="global-search-results">${renderGlobalSearchResultsMarkup()}</div>
         </section>
 
-        <!-- Account Stats Overview -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <h3 class="font-bold text-white">📊 Lifetime Stats</h3>
@@ -2599,41 +3153,27 @@
           </div>
         </section>
 
-        <!-- Text (.txt) Exports: Whole Journal + Any Specific Date -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div>
             <h3 class="font-bold text-white">📄 Export to Text (.txt)</h3>
             <p class="text-xs text-slate-400 mt-0.5">Download your whole journal or pick any specific date to save that day's Daily Dashboard.</p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
-            <button onclick="exportJournalTxt()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
-              📄 Export Journal (.txt)
-            </button>
+            <button onclick="exportJournalTxt()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">📄 Export Journal (.txt)</button>
             <div class="flex flex-wrap items-center gap-2">
-              <input
-                id="custom-dashboard-date"
-                type="date"
-                value="${today}"
-                aria-label="Choose date for dashboard export"
-                class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-indigo-500"
-              />
-              <button onclick="exportCustomDateDashboardTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition">
-                📅 Export Date Dashboard (.txt)
-              </button>
+              <input id="custom-dashboard-date" type="date" value="${today}" aria-label="Choose date for dashboard export" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-indigo-500" />
+              <button onclick="exportCustomDateDashboardTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition">📅 Export Date Dashboard (.txt)</button>
             </div>
           </div>
         </section>
 
-        <!-- .json Backup & Restore -->
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
           <div>
             <h3 class="font-bold text-white">🔄 Backup &amp; Restore (.json)</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Download a full backup before switching phones/browsers or clearing history, and import it anytime to restore everything.</p>
+            <p class="text-xs text-slate-400 mt-0.5">Download a full backup or import one anytime to restore everything.</p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
-            <button onclick="exportBackupJson()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
-              ⬇️ Export Backup (.json)
-            </button>
+            <button onclick="exportBackupJson()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">⬇️ Export Backup (.json)</button>
             <label class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition cursor-pointer">
               ⬆️ Import Backup (.json)
               <input type="file" accept=".json,application/json" onchange="importBackupJson(event)" class="hidden" />
@@ -2725,29 +3265,11 @@
       reader.onload = () => {
         try {
           const parsed = JSON.parse(String(reader.result || ""));
-          if (!parsed || typeof parsed !== "object") {
-            throw new Error("Invalid JSON structure");
-          }
+          if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON structure");
           const hasKnownKeys = ["thoughts", "tasks", "checkins", "habits", "goals", "resources", "people", "dictionary", "portfolio"]
             .some(key => key in parsed);
-          if (!hasKnownKeys) {
-            throw new Error("File does not look like a SecondBrain backup");
-          }
-
-          const def = createDefaultState();
-          state = {
-            counters: { ...def.counters, ...(parsed.counters || {}) },
-            thoughts: Array.isArray(parsed.thoughts) ? parsed.thoughts : [],
-            tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
-            checkins: Array.isArray(parsed.checkins) ? parsed.checkins : [],
-            habits: Array.isArray(parsed.habits) ? parsed.habits : [],
-            goals: Array.isArray(parsed.goals) ? parsed.goals : [],
-            resources: Array.isArray(parsed.resources) ? parsed.resources : [],
-            people: Array.isArray(parsed.people) ? parsed.people : [],
-            dictionary: { ...STARTER_DICTIONARY, ...(parsed.dictionary || {}) },
-            aiChat: Array.isArray(parsed.aiChat) ? parsed.aiChat : [],
-            portfolio: { ...def.portfolio, ...(parsed.portfolio || {}) }
-          };
+          if (!hasKnownKeys) throw new Error("File does not look like a SecondBrain backup");
+          state = mergeLoadedState(parsed);
           saveState();
           showToast("Backup restored successfully!");
           renderCurrentTab();
@@ -2765,7 +3287,7 @@
     }
 
     // =========================================================================
-    // 20. INITIALIZE APP (Check Supabase Session First)
+    // 21. INITIALIZE APP
     // =========================================================================
     window.addEventListener("DOMContentLoaded", async () => {
       updateISTClock();
