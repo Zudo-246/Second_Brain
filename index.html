@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>SecondBrain — Personal Digital Journal & Productivity Hub</title>
+  <link rel="manifest" href="/Second_Brain/manifest.json" />
+  <meta name="theme-color" content="#4f46e5" />
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -196,6 +198,81 @@
     const LEGACY_MIGRATED_KEY = "secondBrainLegacyMigrated_v1";
     const MIN_PASSWORD_LENGTH = 6;
     const ADMIN_EMAIL = "zudo246@gmail.com";
+
+    // Public VAPID key (safe to share in frontend code)
+    const VAPID_PUBLIC_KEY = "BJFNU-J1SfRrbCN0NosKsg-YhxW4ZLKGFkLjSfNeshABxENhte2OMWk6nsx_Evmq5fQ4ObJMxspLyhpS_iOhQUg";
+    let pushEnabledOnDevice = false;
+
+    // Converts the base64 VAPID key into the binary format PushManager requires
+    function urlBase64ToUint8Array(base64String) {
+      const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+      const base64 = (base64String + padding).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = atob(base64);
+      return Uint8Array.from([...rawData].map((c) => c.charCodeAt(0)));
+    }
+
+    // Registers sw.js and checks if this device is already subscribed
+    async function registerServiceWorkerAndCheckPush() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) return;
+      try {
+        const reg = await navigator.serviceWorker.register("/Second_Brain/sw.js");
+        const existingSub = await reg.pushManager.getSubscription();
+        pushEnabledOnDevice = Boolean(existingSub);
+        if (activeTab === "search_export") renderCurrentTab();
+      } catch (err) {
+        console.error("Service worker registration failed:", err);
+      }
+    }
+
+    // Requests permission and saves the device's push subscription to Supabase
+    async function enableWebPushNotifications() {
+      if (!("serviceWorker" in navigator) || !("PushManager" in window)) {
+        showToast("Your browser does not support Web Push notifications.", "error");
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        showToast("Notifications permission was denied in your browser.", "error");
+        return;
+      }
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+        });
+        const subJson = sub.toJSON();
+        const { error } = await supabaseClient
+          .from("push_subscriptions")
+          .upsert({
+            user_id: activeUserId,
+            endpoint: subJson.endpoint,
+            p256dh: subJson.keys.p256dh,
+            auth: subJson.keys.auth,
+            notify_friends: true,
+            notify_tasks: true,
+            updated_at: new Date().toISOString()
+          }, { onConflict: "endpoint" });
+        if (error) throw error;
+        pushEnabledOnDevice = true;
+        showToast("Background notifications enabled on this device!");
+        renderCurrentTab();
+      } catch (err) {
+        showToast(`Could not enable notifications: ${err.message}`, "error");
+      }
+    }
+
+    // Calls your send-push Edge Function for friend requests & acceptances
+    async function triggerFriendPush(targetUserId, title, message, tag) {
+      if (!supabaseClient || !targetUserId) return;
+      try {
+        await supabaseClient.functions.invoke("send-push", {
+          body: { mode: "direct", targetUserId, title, message, tag }
+        });
+      } catch (err) {
+        console.error("Friend push failed:", err);
+      }
+    }
 
     // Supabase Cloud Connection
     const SUPABASE_URL = "https://fxfgkbweilmqbotcgjus.supabase.co";
@@ -858,6 +935,7 @@
       renderCurrentTab();
       refreshFriendsData(false);
       loadMyAdminAccessAndLogs(false);
+      registerServiceWorkerAndCheckPush();
     }
 
     async function logoutAccount() {
@@ -1638,6 +1716,12 @@
         await refreshFriendsData(true);
       } catch (err) {
         showToast(`Could not send request: ${err.message}`, "error");
+        triggerFriendPush(
+       addresseeId,
+       "New Friend Request",
+       `${activeUserDisplayName || activeUserEmail} sent you a friend request!`,
+       "friend-request"
+     );
       }
     }
 
@@ -1652,6 +1736,15 @@
         await refreshFriendsData(true);
       } catch (err) {
         showToast(`Could not accept request: ${err.message}`, "error");
+        const reqObj = incomingRequests.find(r => r.friendshipId === friendshipId);
+     if (reqObj) {
+       triggerFriendPush(
+         reqObj.id,
+         "Friend Request Accepted!",
+         `${activeUserDisplayName || activeUserEmail} accepted your friend request.`,
+         "friend-accepted"
+       );
+     }
       }
     }
 
@@ -3308,6 +3401,20 @@
           </div>
         </section>
 
+       <!-- Background Web Push Notifications Card -->
+        <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h3 class="font-bold text-indigo-300">🔔 Background Notifications</h3>
+            <p class="text-xs text-slate-300 mt-0.5">Get notified about friend requests and task reminders even when this tab is closed.</p>
+          </div>
+          <button
+            type="button"
+            onclick="enableWebPushNotifications()"
+            class="px-4 py-2.5 rounded-xl ${pushEnabledOnDevice ? "bg-emerald-600/30 border border-emerald-500/40 text-emerald-300" : "bg-indigo-600 hover:bg-indigo-500 text-white"} text-xs sm:text-sm font-semibold transition shrink-0"
+          >${pushEnabledOnDevice ? "✓ Enabled on This Device" : "Enable Notifications"}</button>
+        </section>
+        
+        
         <section class="bg-rose-950/20 border border-rose-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 class="font-bold text-rose-400">🗑️ Danger Zone — Delete Account</h3>
