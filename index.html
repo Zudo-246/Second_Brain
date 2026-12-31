@@ -314,7 +314,10 @@
     const PRIORITIES = ["High", "Medium", "Low"];
     const MOODS = ["Happy", "Calm", "Focused", "Motivated", "Neutral", "Tired", "Stressed", "Anxious"];
     const PEOPLE_RELATIONS = ["Friend", "Family", "Teacher / Mentor", "Classmate", "Colleague", "Other"];
-    const RESOURCE_CATEGORIES = ["Book", "Video", "Article", "Course", "Podcast", "Other"];
+    const DEFAULT_RESOURCE_CATEGORIES = [
+      "Notes", "Assignment", "Test", "Mock Test",
+      "Book", "Video", "Article", "Course", "Podcast", "Other"
+    ];
     const RESOURCE_STATUSES = ["To Read / Watch", "In Progress", "Completed"];
 
     const STARTER_DICTIONARY = {
@@ -402,7 +405,8 @@
         task: state.tasks,
         checkin: state.checkins,
         habit: state.habits,
-        goal: state.goals
+        goal: state.goals,
+        resource: state.resources
       };
       const arr = listMap[type];
       if (!arr) return;
@@ -589,7 +593,8 @@
         checkins: normalizePrivateFlag(parsed.checkins),
         habits: normalizePrivateFlag(parsed.habits),
         goals: normalizePrivateFlag(parsed.goals),
-        resources: Array.isArray(parsed.resources) ? parsed.resources : [],
+        resources: normalizePrivateFlag(parsed.resources),
+        customResourceCategories: Array.isArray(parsed.customResourceCategories) ? parsed.customResourceCategories : [],
         people: Array.isArray(parsed.people) ? parsed.people : [],
         dictionary: { ...STARTER_DICTIONARY, ...(parsed.dictionary || {}) },
         aiChat: Array.isArray(parsed.aiChat) ? parsed.aiChat : [],
@@ -1086,7 +1091,7 @@
       return {
         counters: { thought: 1, task: 1, checkin: 1, habit: 1, goal: 1, resource: 1, person: 1 },
         thoughts: [], tasks: [], checkins: [], habits: [], goals: [],
-        resources: [], people: [], dictionary: { ...STARTER_DICTIONARY },
+        resources: [], customResourceCategories: [], people: [], dictionary: { ...STARTER_DICTIONARY },
         aiChat: [], portfolio: { name: "", headline: "", bio: "", skills: [], projects: [] }
       };
     }
@@ -1813,6 +1818,7 @@
       const checkins = Array.isArray(d.checkins) ? d.checkins : [];
       const habits = Array.isArray(d.habits) ? d.habits : [];
       const goals = Array.isArray(d.goals) ? d.goals : [];
+      const resources = Array.isArray(d.resources) ? d.resources : [];
 
       const overdueTasks = tasks.filter(t => !t.done && t.date < today).sort((a, b) => a.date.localeCompare(b.date));
       const todayTasks = tasks.filter(t => t.date === today);
@@ -1968,6 +1974,29 @@
                   <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
                 </div>
               `).join("")}
+            </div>
+          `}
+        </section>
+      <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <h3 class="font-bold text-white">📚 Public Resources &amp; Study Material (${resources.length})</h3>
+          ${resources.length === 0 ? `<p class="text-sm text-slate-500">No public resources shared yet.</p>` : `
+            <div class="space-y-2.5">
+              ${resources.map(r => {
+                const platform = detectLinkPlatform(r.source);
+                return `
+                  <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2 text-xs">
+                        <span class="font-mono text-indigo-400">[${esc(r.id)}]</span>
+                        <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(r.category)}</span>
+                        ${platform ? `<span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-200">${platform.icon} ${esc(platform.label)}</span>` : ""}
+                      </div>
+                      <p class="text-sm font-bold text-white mt-1 break-words">${esc(r.title)} <span class="font-normal text-slate-400">· ${esc(r.author)}</span></p>
+                    </div>
+                    ${platform ? `<a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-xs font-semibold text-indigo-200 shrink-0">Open Link ↗</a>` : ""}
+                  </div>
+                `;
+              }).join("")}
             </div>
           `}
         </section>
@@ -2811,54 +2840,143 @@
     // =========================================================================
     // 16. SECTION: RESOURCES
     // =========================================================================
+    // Combines built-in categories with user-created custom categories
+    function getAllResourceCategories() {
+      const custom = Array.isArray(state.customResourceCategories) ? state.customResourceCategories : [];
+      return [...new Set([...DEFAULT_RESOURCE_CATEGORIES, ...custom])];
+    }
+
+    // Detects the platform/file type from a URL and returns a label + icon
+    function detectLinkPlatform(rawUrl) {
+      const u = (rawUrl || "").trim().toLowerCase();
+      if (!u.startsWith("http://") && !u.startsWith("https://")) return null;
+      if (u.includes("drive.google.com")) return { icon: "📁", label: "Google Drive" };
+      if (u.includes("docs.google.com/document")) return { icon: "📝", label: "Google Docs" };
+      if (u.includes("docs.google.com/spreadsheets")) return { icon: "📊", label: "Google Sheets" };
+      if (u.includes("docs.google.com/presentation")) return { icon: "📽️", label: "Google Slides" };
+      if (u.includes("notion.so") || u.includes("notion.site")) return { icon: "⬛", label: "Notion" };
+      if (u.includes("onedrive.live.com") || u.includes("sharepoint.com")) return { icon: "☁️", label: "OneDrive" };
+      if (u.includes("youtube.com") || u.includes("youtu.be")) return { icon: "▶️", label: "YouTube" };
+      if (u.includes("github.com")) return { icon: "🐙", label: "GitHub" };
+      if (u.endsWith(".pdf") || u.includes(".pdf?")) return { icon: "📄", label: "PDF" };
+      return { icon: "🔗", label: "Web Link" };
+    }
+
     function renderResources() {
-      const filtered = state.resources.filter(r => resourceFilter === "All" || r.category === resourceFilter).slice().reverse();
+      const categories = getAllResourceCategories();
+      const customCats = Array.isArray(state.customResourceCategories) ? state.customResourceCategories : [];
+      if (resourceFilter !== "All" && !categories.includes(resourceFilter)) resourceFilter = "All";
+
+      const filtered = state.resources
+        .filter(r => resourceFilter === "All" || r.category === resourceFilter)
+        .slice()
+        .reverse();
+
       return `
         <form onsubmit="addResource(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-          <h3 class="font-bold text-white">📚 Add Book, Video, or Article</h3>
+          <div>
+            <h3 class="font-bold text-white">📚 Add Note, Assignment, Test or Resource</h3>
+            <p class="text-xs text-slate-400 mt-0.5">Paste links from Google Drive, Docs, PDFs, Notion, or YouTube — icons are detected automatically.</p>
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input id="res-title" type="text" required placeholder="Title..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
-            <input id="res-author" type="text" required placeholder="Author / Creator..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
-            <input id="res-source" type="text" placeholder="URL or Book Location (optional)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+            <input id="res-title" type="text" required placeholder="Title (e.g. Physics Ch.4 Notes, Mock Test #2)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <input id="res-author" type="text" required placeholder="Subject / Author / Teacher..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <input id="res-source" type="text" placeholder="Paste Google Drive, Docs, PDF or Web URL (optional)..." class="sm:col-span-2 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <select id="res-category" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+              ${categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+            </select>
             <div class="grid grid-cols-2 gap-2">
-              <select id="res-category" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
-                ${RESOURCE_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
-              </select>
               <select id="res-status" class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
                 ${RESOURCE_STATUSES.map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join("")}
               </select>
+              ${visibilitySelectHtml("res-visibility")}
             </div>
           </div>
           <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Resource</button>
         </form>
 
+        <!-- Custom Category Manager -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <form onsubmit="addCustomResourceCategory(event)" class="flex flex-col sm:flex-row gap-2">
+            <input id="custom-res-cat-input" type="text" required maxlength="28" placeholder="Create your own category (e.g. Lab Reports, PYQs, Formula Sheets)..." class="flex-1 px-4 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs sm:text-sm font-semibold text-white shrink-0">+ Add Category</button>
+          </form>
+          ${customCats.length > 0 ? `
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="text-slate-400">Your categories:</span>
+              ${customCats.map(cat => `
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-200">
+                  ${esc(cat)}
+                  <button type="button" onclick="deleteCustomResourceCategory('${esc(cat)}')" title="Remove category" class="text-rose-300 hover:text-rose-200 font-bold">✕</button>
+                </span>
+              `).join("")}
+            </div>
+          ` : ""}
+        </section>
+
+        <!-- Filter Pills -->
         <div class="flex flex-wrap gap-2">
-          ${["All", ...RESOURCE_CATEGORIES].map(cat => `
-            <button onclick="resourceFilter='${cat}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${resourceFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">${esc(cat)}</button>
+          ${["All", ...categories].map(cat => `
+            <button onclick="resourceFilter='${esc(cat)}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${resourceFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">${esc(cat)}</button>
           `).join("")}
         </div>
 
+        <!-- Resource Cards -->
         <section class="space-y-3">
-          ${filtered.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No resources in this category.</div>` : filtered.map(r => `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2 text-xs">
-                  <span class="font-mono text-indigo-400">[${esc(r.id)}]</span>
-                  <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300">${esc(r.category)}</span>
+          ${filtered.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No resources in this category yet.</div>` : filtered.map(r => {
+            const platform = detectLinkPlatform(r.source);
+            return `
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <span class="font-mono text-indigo-400">[${esc(r.id)}]</span>
+                    <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-medium">${esc(r.category)}</span>
+                    ${platform ? `<span class="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-slate-200">${platform.icon} ${esc(platform.label)}</span>` : ""}
+                  </div>
+                  <p class="text-sm font-bold text-white mt-1 break-words">${esc(r.title)} <span class="font-normal text-slate-400">· ${esc(r.author)}</span></p>
+                  ${r.source && !platform ? `<p class="text-xs text-slate-400 truncate mt-0.5">${esc(r.source)}</p>` : ""}
                 </div>
-                <p class="text-sm font-bold text-white mt-1">${esc(r.title)} <span class="font-normal text-slate-400">by ${esc(r.author)}</span></p>
-                ${r.source ? `<p class="text-xs text-slate-400 truncate mt-0.5">${esc(r.source)}</p>` : ""}
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  ${platform ? `<a href="${esc(r.source)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-xl bg-indigo-600/20 hover:bg-indigo-600/35 border border-indigo-500/40 text-xs font-semibold text-indigo-200 transition">Open Link ↗</a>` : ""}
+                  ${visibilityToggleBtn("resource", r.id, r.isPublic)}
+                  <select onchange="updateResourceStatus('${r.id}', this.value)" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
+                    ${RESOURCE_STATUSES.map(s => `<option value="${esc(s)}" ${r.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
+                  </select>
+                  <button onclick="deleteResource('${r.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
+                </div>
               </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <select onchange="updateResourceStatus('${r.id}', this.value)" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200">
-                  ${RESOURCE_STATUSES.map(s => `<option value="${esc(s)}" ${r.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
-                </select>
-                <button onclick="deleteResource('${r.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
-              </div>
-            </div>
-          `).join("")}
+            `;
+          }).join("")}
         </section>
       `;
+    }
+
+    function addCustomResourceCategory(e) {
+      e.preventDefault();
+      const input = document.getElementById("custom-res-cat-input");
+      const name = (input ? input.value : "").trim();
+      if (!name) return;
+
+      const allLower = getAllResourceCategories().map(c => c.toLowerCase());
+      if (allLower.includes(name.toLowerCase())) {
+        showToast(`Category "${name}" already exists.`, "info");
+        return;
+      }
+
+      if (!Array.isArray(state.customResourceCategories)) state.customResourceCategories = [];
+      state.customResourceCategories.push(name);
+      saveState();
+      showToast(`Added custom category "${name}"`);
+      renderCurrentTab();
+    }
+
+    function deleteCustomResourceCategory(catName) {
+      if (!Array.isArray(state.customResourceCategories)) return;
+      state.customResourceCategories = state.customResourceCategories.filter(c => c !== catName);
+      if (resourceFilter === catName) resourceFilter = "All";
+      saveState();
+      showToast(`Removed category "${catName}"`, "info");
+      renderCurrentTab();
     }
 
     function addResource(e) {
@@ -2869,10 +2987,11 @@
       const source = document.getElementById("res-source").value.trim();
       const category = document.getElementById("res-category").value;
       const status = document.getElementById("res-status").value;
+      const isPublic = readVisibilitySelect("res-visibility");
       const id = `R${state.counters.resource++}`;
-      state.resources.push({ id, title, author, source, category, status });
+      state.resources.push({ id, title, author, source, category, status, isPublic });
       saveState();
-      showToast(`Added resource [${id}]`);
+      showToast(`Added ${isPublic ? "public" : "private"} resource [${id}]`);
       renderCurrentTab();
     }
 
