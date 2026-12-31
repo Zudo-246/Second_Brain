@@ -141,6 +141,9 @@
     let friendLoading = false;
     let viewingFriend = null;      // { id, email, displayName }
     let viewingFriendData = null;  // { tasks, thoughts, checkins, habits, goals }
+    let directoryUsers = [];       // [{ id, email, display_name, member_since }]
+    let directoryLoaded = false;
+    let friendDropdownOpen = false;
 
     const THOUGHT_CATEGORIES = ["General", "Coding", "Study", "Health", "Project", "Personal"];
     const PRIORITIES = ["High", "Medium", "Low"];
@@ -360,7 +363,6 @@
       }
     }
 
-    // Ensures every loaded item has isPublic defaulted to false (Private)
     function normalizePrivateFlag(arr) {
       if (!Array.isArray(arr)) return [];
       return arr.map(item => ({ ...item, isPublic: Boolean(item.isPublic) }));
@@ -427,6 +429,9 @@
       friendLoading = false;
       viewingFriend = null;
       viewingFriendData = null;
+      directoryUsers = [];
+      directoryLoaded = false;
+      friendDropdownOpen = false;
       updateUndoUI();
     }
 
@@ -1279,8 +1284,126 @@
     }
 
     // =========================================================================
-    // 7. NEW SECTION: FRIENDS & SHARED PUBLIC DAILY DASHBOARD
+    // 7. SECTION: FRIENDS, MEMBER DIRECTORY DROPDOWN & PUBLIC DASHBOARD
     // =========================================================================
+    function formatMemberSince(isoStr) {
+      if (!isoStr) return "Unknown date";
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return "Unknown date";
+      return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+    }
+
+    async function loadDirectoryUsers(force = false) {
+      if (!supabaseClient || !activeUserId) return;
+      if (directoryLoaded && !force) return;
+      try {
+        const { data, error } = await supabaseClient.rpc("list_directory_users");
+        if (error) throw error;
+        directoryUsers = Array.isArray(data) ? data : [];
+        directoryLoaded = true;
+        updateFriendDropdownDOM();
+      } catch (err) {
+        console.error("Failed to load user directory:", err.message);
+      }
+    }
+
+    function openFriendDropdown() {
+      friendDropdownOpen = true;
+      updateFriendDropdownDOM();
+      loadDirectoryUsers(false);
+    }
+
+    function closeFriendDropdownDelayed() {
+      // Short delay so clicks inside the dropdown register before it hides
+      setTimeout(() => {
+        friendDropdownOpen = false;
+        const dd = document.getElementById("friend-dropdown");
+        if (dd) dd.classList.add("hidden");
+      }, 180);
+    }
+
+    function handleFriendInputTyping(val) {
+      friendSearchQuery = val;
+      friendDropdownOpen = true;
+      updateFriendDropdownDOM();
+    }
+
+    function pickFriendFromDropdown(email) {
+      friendSearchQuery = email;
+      friendDropdownOpen = false;
+      const input = document.getElementById("friend-search-input");
+      if (input) input.value = email;
+      const dd = document.getElementById("friend-dropdown");
+      if (dd) dd.classList.add("hidden");
+      searchFriendByEmail({ preventDefault: () => {} });
+    }
+
+    function updateFriendDropdownDOM() {
+      const dd = document.getElementById("friend-dropdown");
+      if (!dd) return;
+      if (!friendDropdownOpen) {
+        dd.classList.add("hidden");
+        return;
+      }
+
+      const q = (friendSearchQuery || "").trim().toLowerCase();
+      const connectedIds = new Set([
+        ...friendsList.map(f => f.id),
+        ...incomingRequests.map(f => f.id),
+        ...outgoingRequests.map(f => f.id)
+      ]);
+
+      const matches = directoryUsers.filter(u => {
+        if (!q) return true;
+        const name = (u.display_name || "").toLowerCase();
+        const email = (u.email || "").toLowerCase();
+        return name.includes(q) || email.includes(q);
+      });
+
+      dd.classList.remove("hidden");
+
+      if (!directoryLoaded) {
+        dd.innerHTML = `<div class="px-4 py-3 text-xs text-indigo-300 animate-pulse">Loading SecondBrain members...</div>`;
+        return;
+      }
+
+      if (matches.length === 0) {
+        dd.innerHTML = `<div class="px-4 py-3 text-xs text-slate-400">No members match "${esc(q)}".</div>`;
+        return;
+      }
+
+      dd.innerHTML = `
+        <div class="px-3.5 py-2 border-b border-slate-800 text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+          <span>${q ? "Matching Members" : "All SecondBrain Members"}</span>
+          <span>${matches.length}</span>
+        </div>
+        <div class="max-h-64 overflow-y-auto divide-y divide-slate-800/70">
+          ${matches.map(u => {
+            const isConnected = connectedIds.has(u.id);
+            const joined = formatMemberSince(u.member_since);
+            return `
+              <button
+                type="button"
+                onmousedown="pickFriendFromDropdown('${esc(u.email)}')"
+                class="w-full px-4 py-2.5 text-left hover:bg-slate-800/80 transition flex items-center justify-between gap-3"
+              >
+                <div class="min-w-0">
+                  <p class="text-sm font-semibold text-white truncate">
+                    ${esc(u.display_name)} <span class="font-normal text-slate-400">— ${esc(u.email)}</span>
+                  </p>
+                  <p class="text-[11px] text-slate-500 mt-0.5">Member since ${esc(joined)}</p>
+                </div>
+                ${isConnected
+                  ? `<span class="px-2 py-0.5 rounded-md bg-slate-800 text-[10px] font-semibold text-slate-300 shrink-0">Added / Pending</span>`
+                  : `<span class="px-2 py-0.5 rounded-md bg-indigo-500/20 text-[10px] font-semibold text-indigo-300 shrink-0">Select</span>`
+                }
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+    }
+
     async function refreshFriendsData(rerender = false) {
       if (!supabaseClient || !activeUserId) return;
       try {
@@ -1646,24 +1769,35 @@
       const resultAlreadyConnected = friendSearchResult && existingIds.has(friendSearchResult.id);
 
       return `
-        <!-- Search by exact email -->
+        <!-- Search by email with YouTube-style members dropdown -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 class="font-bold text-white">🔍 Find a Friend by Gmail / Email ID</h3>
               <p class="text-xs text-slate-400 mt-0.5">Both users must confirm before seeing each other's Public Daily Dashboard.</p>
             </div>
-            <button onclick="refreshFriendsData(true)" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
+            <button onclick="refreshFriendsData(true); loadDirectoryUsers(true);" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
           </div>
           <form onsubmit="searchFriendByEmail(event)" class="flex flex-col sm:flex-row gap-2.5">
-            <input
-              id="friend-search-input"
-              type="email"
-              required
-              value="${esc(friendSearchQuery)}"
-              placeholder="friend@gmail.com"
-              class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-            />
+            <div class="relative flex-1">
+              <input
+                id="friend-search-input"
+                type="email"
+                required
+                autocomplete="off"
+                value="${esc(friendSearchQuery)}"
+                onfocus="openFriendDropdown()"
+                onblur="closeFriendDropdownDelayed()"
+                oninput="handleFriendInputTyping(this.value)"
+                placeholder="friend@gmail.com (click to browse all members)"
+                class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
+              />
+              <!-- YouTube-style Members Dropdown -->
+              <div
+                id="friend-dropdown"
+                class="hidden absolute left-0 right-0 top-full mt-1.5 z-30 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl overflow-hidden"
+              ></div>
+            </div>
             <button type="submit" ${friendLoading ? "disabled" : ""} class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition disabled:opacity-50 shrink-0">
               ${friendLoading ? "Searching..." : "Search User"}
             </button>
@@ -1715,7 +1849,7 @@
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">👥 Your Friends (${friendsList.length})</h3>
           ${friendsList.length === 0 ? `
-            <p class="text-sm text-slate-500">No friends added yet. Search a friend's email above to send a request!</p>
+            <p class="text-sm text-slate-500">No friends added yet. Click the search bar above to browse members or search by email!</p>
           ` : `
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
               ${friendsList.map(f => `
