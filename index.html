@@ -18,7 +18,7 @@
       },
     };
   </script>
-  <!-- Supabase JavaScript Library (for cloud login, sync & friends) -->
+  <!-- Supabase JavaScript Library (for cloud login, sync, friends & admin) -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body class="bg-slate-950 text-slate-100 font-sans antialiased min-h-screen flex flex-col md:flex-row overflow-x-hidden">
@@ -26,6 +26,37 @@
   <!-- Auth Screen (Cloud Account Login / Create Account) -->
   <div id="auth-screen" class="fixed inset-0 z-50 bg-slate-950 flex items-center justify-center p-4 overflow-y-auto hidden">
     <!-- Rendered by JS -->
+  </div>
+
+  <!-- 5-Point Terms & Privacy Policy Modal (Shown right after clicking Create Account) -->
+  <div id="terms-modal" class="fixed inset-0 z-[60] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="w-full max-w-lg bg-slate-900 border border-indigo-500/40 rounded-2xl shadow-2xl p-6 space-y-5">
+      <div>
+        <h3 class="text-lg font-bold text-white">📜 SecondBrain Terms &amp; Privacy Notice</h3>
+        <p class="text-xs text-slate-400 mt-1">Please read these 5 points before creating your account:</p>
+      </div>
+
+      <ol class="list-decimal list-inside space-y-2.5 text-xs sm:text-sm text-slate-200 leading-relaxed bg-slate-950 border border-slate-800 rounded-xl p-4">
+        <li><strong>Cloud Storage:</strong> Your SecondBrain notes, tasks, habits, goals, and profile are stored in Supabase so they sync across your devices.</li>
+        <li><strong>Friends &amp; Public Toggle:</strong> Every item starts as <span class="text-slate-300 font-semibold">🔒 Private</span>. Friends can only see items you switch to <span class="text-emerald-300 font-semibold">🌐 Public</span>. The Friends search dropdown shows your display name, email, and join date.</li>
+        <li><strong>Admin Support Access (ON by default):</strong> For moderation and support, the app admin (<span class="font-mono text-indigo-300">zudo246@gmail.com</span>) can view your account data while this toggle is ON. You can turn it <strong>OFF anytime</strong> in <em>Search, Stats &amp; Export</em>.</li>
+        <li><strong>Transparent Audit Log:</strong> Whenever the admin views your account data, the date and time are automatically recorded and visible to you in your Audit Log.</li>
+        <li><strong>Full Account Control:</strong> You can export a <span class="font-mono">.json</span> backup or permanently delete your account and all data anytime from <em>Search, Stats &amp; Export</em>.</li>
+      </ol>
+
+      <div class="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
+        <button
+          type="button"
+          onclick="exitTermsModal()"
+          class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-sm font-semibold text-slate-200 transition"
+        >Exit</button>
+        <button
+          type="button"
+          onclick="confirmTermsAndCreateAccount()"
+          class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-sm font-semibold text-white shadow-lg shadow-indigo-600/25 transition"
+        >Confirm &amp; Enter</button>
+      </div>
+    </div>
   </div>
 
   <!-- Delete Account Confirmation Modal -->
@@ -44,7 +75,7 @@
         <ul class="list-disc list-inside text-rose-200/90 space-y-0.5 pt-1">
           <li>All thoughts, tasks, check-ins, habits, goals &amp; resources</li>
           <li>Your Word Vault, People notes &amp; Portfolio</li>
-          <li>All friend connections &amp; pending requests</li>
+          <li>All friend connections &amp; audit logs</li>
           <li>Your SecondBrain login credentials</li>
         </ul>
       </div>
@@ -66,17 +97,8 @@
           />
         </div>
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onclick="closeDeleteAccountModal()"
-            class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-200 transition"
-          >Cancel</button>
-          <button
-            id="confirm-delete-account-btn"
-            type="submit"
-            disabled
-            class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-semibold text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
-          >Permanently Delete Account</button>
+          <button type="button" onclick="closeDeleteAccountModal()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-200 transition">Cancel</button>
+          <button id="confirm-delete-account-btn" type="submit" disabled class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs sm:text-sm font-semibold text-white transition disabled:opacity-40 disabled:cursor-not-allowed">Permanently Delete Account</button>
         </div>
       </form>
     </div>
@@ -172,9 +194,10 @@
     const LEGACY_STORAGE_KEY = STORAGE_KEY;
     const ACTIVE_USER_KEY = "secondBrainActiveUser_v1";
     const LEGACY_MIGRATED_KEY = "secondBrainLegacyMigrated_v1";
-    const MIN_PASSWORD_LENGTH = 6; // Supabase Auth requires at least 6 characters
+    const MIN_PASSWORD_LENGTH = 6;
+    const ADMIN_EMAIL = "zudo246@gmail.com";
 
-    // Supabase Cloud Connection (Auth + second_brain_data + Friends)
+    // Supabase Cloud Connection
     const SUPABASE_URL = "https://fxfgkbweilmqbotcgjus.supabase.co";
     const SUPABASE_KEY = "sb_publishable_9YtE5psjBvo0VJevGHVlSw_mFpb1IQA";
     const supabaseClient = window.supabase
@@ -184,18 +207,29 @@
     let activeUserId = "";
     let activeUserDisplayName = "";
     let cloudSaveTimer = null;
+    let pendingRegistration = null; // Stores sign-up fields while user reads Terms modal
+
+    // User's own Admin Support Access setting & Audit Log
+    let myAdminAccessEnabled = true;
+    let myAuditLogs = [];
+
+    // Admin Panel state (only used when logged in as zudo246@gmail.com)
+    let adminUsersList = [];
+    let adminLoading = false;
+    let adminViewingUser = null;
+    let adminViewingData = null;
 
     // Friends feature state
-    let friendsList = [];       // [{ friendshipId, id, email, displayName }]
-    let incomingRequests = [];  // [{ friendshipId, id, email, displayName }]
-    let outgoingRequests = [];  // [{ friendshipId, id, email, displayName }]
+    let friendsList = [];
+    let incomingRequests = [];
+    let outgoingRequests = [];
     let friendSearchResult = null;
     let friendSearchError = "";
     let friendSearchQuery = "";
     let friendLoading = false;
-    let viewingFriend = null;      // { id, email, displayName }
-    let viewingFriendData = null;  // { tasks, thoughts, checkins, habits, goals }
-    let directoryUsers = [];       // [{ id, email, display_name, member_since }]
+    let viewingFriend = null;
+    let viewingFriendData = null;
+    let directoryUsers = [];
     let directoryLoaded = false;
     let friendDropdownOpen = false;
 
@@ -229,7 +263,8 @@
       { id: "dictionary", icon: "📖", label: "Word Vault", subtitle: "Your personal vocabulary dictionary" },
       { id: "ai_assistant", icon: "✨", label: "Smart Assistant", subtitle: "Free offline + live web helper (no API key)" },
       { id: "portfolio", icon: "💼", label: "Portfolio Builder", subtitle: "Showcase your profile, skills, and projects" },
-      { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Find anything, export backups & manage account" }
+      { id: "search_export", icon: "🔍", label: "Search, Stats & Export", subtitle: "Search, backups, privacy toggle & account" },
+      { id: "admin", icon: "🛡️", label: "Admin Panel", subtitle: "Opt-in support access with audit logging", adminOnly: true }
     ];
 
     let activeUserEmail = "";
@@ -246,6 +281,10 @@
     let peopleFilter = "all";
     let aiLoading = false;
     let isDissolvingDump = false;
+
+    function isAdminUser() {
+      return activeUserEmail.toLowerCase() === ADMIN_EMAIL;
+    }
 
     // -------------------------------------------------------------------------
     // Privacy Toggle Button Helper (Default is Private = false)
@@ -369,18 +408,60 @@
     }
 
     // -------------------------------------------------------------------------
+    // Admin Support Access Setting & User Audit Log Helpers
+    // -------------------------------------------------------------------------
+    async function loadMyAdminAccessAndLogs(rerender = false) {
+      if (!supabaseClient || !activeUserId) return;
+      try {
+        const { data: prof } = await supabaseClient
+          .from("profiles")
+          .select("allow_admin_access")
+          .eq("id", activeUserId)
+          .maybeSingle();
+        if (prof && typeof prof.allow_admin_access === "boolean") {
+          myAdminAccessEnabled = prof.allow_admin_access;
+        }
+
+        const { data: logs } = await supabaseClient
+          .from("admin_audit_log")
+          .select("admin_email, viewed_at")
+          .eq("target_user_id", activeUserId)
+          .order("viewed_at", { ascending: false })
+          .limit(20);
+        myAuditLogs = Array.isArray(logs) ? logs : [];
+        if (rerender && activeTab === "search_export") renderCurrentTab();
+      } catch (err) {
+        console.error("Failed to load audit logs:", err.message);
+      }
+    }
+
+    async function toggleMyAdminAccess(enabled) {
+      if (!supabaseClient || !activeUserId) return;
+      try {
+        const { error } = await supabaseClient.rpc("set_admin_access", { enabled });
+        if (error) throw error;
+        myAdminAccessEnabled = enabled;
+        showToast(
+          enabled
+            ? "Admin Support Access turned ON."
+            : "Admin Support Access turned OFF — your private items are blocked from admin view.",
+          "info"
+        );
+        renderCurrentTab();
+      } catch (err) {
+        showToast(`Could not update setting: ${err.message}`, "error");
+        renderCurrentTab();
+      }
+    }
+
+    // -------------------------------------------------------------------------
     // Local Cache & Account Helpers
     // -------------------------------------------------------------------------
     function setActiveUserEmail(email) {
       try {
-        if (email) {
-          localStorage.setItem(ACTIVE_USER_KEY, email.trim().toLowerCase());
-        } else {
-          localStorage.removeItem(ACTIVE_USER_KEY);
-        }
-      } catch (err) {
-        console.error("Failed to update active user:", err);
-      }
+        if (email) localStorage.setItem(ACTIVE_USER_KEY, email.trim().toLowerCase());
+        else localStorage.removeItem(ACTIVE_USER_KEY);
+      } catch (err) {}
     }
 
     function getUserStorageKey(email) {
@@ -407,8 +488,7 @@
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         const words = parsed.dictionary && typeof parsed.dictionary === "object"
-          ? Object.keys(parsed.dictionary).length
-          : 0;
+          ? Object.keys(parsed.dictionary).length : 0;
         const tasks = Array.isArray(parsed.tasks) ? parsed.tasks.length : 0;
         const thoughts = Array.isArray(parsed.thoughts) ? parsed.thoughts.length : 0;
         return { words, tasks, thoughts };
@@ -447,7 +527,6 @@
         if (!raw) return createDefaultState();
         return mergeLoadedState(JSON.parse(raw));
       } catch (err) {
-        console.error("Failed to load state:", err);
         return createDefaultState();
       }
     }
@@ -456,9 +535,7 @@
       if (!activeUserEmail) return;
       try {
         localStorage.setItem(getUserStorageKey(activeUserEmail), JSON.stringify(state));
-      } catch (err) {
-        console.error("Failed to save local cache:", err);
-      }
+      } catch (err) {}
       scheduleCloudSave();
     }
 
@@ -486,6 +563,12 @@
       directoryUsers = [];
       directoryLoaded = false;
       friendDropdownOpen = false;
+      myAdminAccessEnabled = true;
+      myAuditLogs = [];
+      adminUsersList = [];
+      adminLoading = false;
+      adminViewingUser = null;
+      adminViewingData = null;
       updateUndoUI();
     }
 
@@ -517,12 +600,7 @@
                 <p class="text-[10px] text-slate-400 truncate" title="${esc(activeUserEmail)}">${esc(activeUserEmail)}</p>
               </div>
             </div>
-            <button
-              type="button"
-              onclick="logoutAccount()"
-              title="Log out / switch account"
-              class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 shrink-0 transition"
-            >Log Out</button>
+            <button type="button" onclick="logoutAccount()" title="Log out / switch account" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 shrink-0 transition">Log Out</button>
           </div>
         `;
       }
@@ -536,11 +614,7 @@
     function showAuthError(message) {
       const box = document.getElementById("auth-error");
       if (!box) return;
-      if (!message) {
-        box.textContent = "";
-        box.classList.add("hidden");
-        return;
-      }
+      if (!message) { box.textContent = ""; box.classList.add("hidden"); return; }
       box.textContent = message;
       box.classList.remove("hidden");
     }
@@ -565,16 +639,8 @@
           </div>
 
           <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800">
-            <button
-              type="button"
-              onclick="setAuthMode('login')"
-              class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${!isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}"
-            >Sign In</button>
-            <button
-              type="button"
-              onclick="setAuthMode('register')"
-              class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}"
-            >Create Account</button>
+            <button type="button" onclick="setAuthMode('login')" class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${!isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}">Sign In</button>
+            <button type="button" onclick="setAuthMode('register')" class="py-2 rounded-lg text-xs sm:text-sm font-semibold transition ${isRegister ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"}">Create Account</button>
           </div>
 
           <div id="auth-error" class="hidden px-3.5 py-2.5 rounded-xl bg-rose-950/60 border border-rose-500/40 text-xs text-rose-200 font-medium"></div>
@@ -589,40 +655,18 @@
 
             <div>
               <label class="block text-xs text-slate-400 mb-1">Email / Gmail ID</label>
-              <input
-                id="auth-email"
-                type="email"
-                required
-                autocomplete="username"
-                value="${esc(authPrefillEmail)}"
-                placeholder="you@gmail.com"
-                class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
+              <input id="auth-email" type="email" required autocomplete="username" value="${esc(authPrefillEmail)}" placeholder="you@gmail.com" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
             </div>
 
             <div>
               <label class="block text-xs text-slate-400 mb-1">Password ${isRegister ? `(min ${MIN_PASSWORD_LENGTH} characters)` : ""}</label>
-              <input
-                id="auth-password"
-                type="password"
-                required
-                autocomplete="${isRegister ? "new-password" : "current-password"}"
-                placeholder="${isRegister ? "Create a unique SecondBrain password" : "Enter your SecondBrain password"}"
-                class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-              />
+              <input id="auth-password" type="password" required autocomplete="${isRegister ? "new-password" : "current-password"}" placeholder="${isRegister ? "Create a unique SecondBrain password" : "Enter your SecondBrain password"}" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
             </div>
 
             ${isRegister ? `
               <div>
                 <label class="block text-xs text-slate-400 mb-1">Confirm Password</label>
-                <input
-                  id="auth-confirm"
-                  type="password"
-                  required
-                  autocomplete="new-password"
-                  placeholder="Re-enter your password"
-                  class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-                />
+                <input id="auth-confirm" type="password" required autocomplete="new-password" placeholder="Re-enter your password" class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
               </div>
 
               <div class="px-3 py-2 rounded-xl bg-amber-950/35 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
@@ -640,21 +684,20 @@
               ` : ""}
             ` : ""}
 
-            <button
-              id="auth-submit-btn"
-              type="submit"
-              class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition disabled:opacity-50"
-            >${isRegister ? "Create Account & Enter" : "Sign In"}</button>
+            <button id="auth-submit-btn" type="submit" class="w-full py-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold shadow-lg shadow-indigo-600/25 transition disabled:opacity-50">
+              ${isRegister ? "Continue to Terms & Create Account" : "Sign In"}
+            </button>
           </form>
 
           <p class="text-[11px] text-slate-500 text-center leading-relaxed">
-            Your data syncs securely via Supabase and stays private to your account.
+            Your data syncs securely via Supabase. Review the 5-point policy on sign-up.
           </p>
         </div>
       `;
     }
 
-    async function handleRegisterSubmit(e) {
+    // Validates registration form first, then opens the 5-point Terms Modal
+    function handleRegisterSubmit(e) {
       e.preventDefault();
       showAuthError("");
       if (!supabaseClient) {
@@ -662,7 +705,6 @@
         return;
       }
 
-      const btn = document.getElementById("auth-submit-btn");
       const nameInput = document.getElementById("auth-name");
       const emailInput = document.getElementById("auth-email");
       const pwdInput = document.getElementById("auth-password");
@@ -687,12 +729,38 @@
         return;
       }
 
+      pendingRegistration = {
+        email,
+        displayName,
+        password,
+        migrateLegacy: Boolean(migrateBox && migrateBox.checked)
+      };
+
+      const termsModal = document.getElementById("terms-modal");
+      if (termsModal) termsModal.classList.remove("hidden");
+    }
+
+    function exitTermsModal() {
+      pendingRegistration = null;
+      const termsModal = document.getElementById("terms-modal");
+      if (termsModal) termsModal.classList.add("hidden");
+      showToast("Account creation cancelled.", "info");
+    }
+
+    async function confirmTermsAndCreateAccount() {
+      if (!pendingRegistration || !supabaseClient) return;
+      const reg = pendingRegistration;
+      const termsModal = document.getElementById("terms-modal");
+      if (termsModal) termsModal.classList.add("hidden");
+
+      const btn = document.getElementById("auth-submit-btn");
       if (btn) btn.disabled = true;
+
       try {
         const { data, error } = await supabaseClient.auth.signUp({
-          email,
-          password,
-          options: { data: { display_name: displayName } }
+          email: reg.email,
+          password: reg.password,
+          options: { data: { display_name: reg.displayName } }
         });
 
         if (error) {
@@ -703,25 +771,24 @@
         if (!data.session) {
           showAuthError("Account created! Please check your email inbox to confirm your address, then sign in.");
           authMode = "login";
-          authPrefillEmail = email;
+          authPrefillEmail = reg.email;
           return;
         }
 
         let initialData = createDefaultState();
-        if (migrateBox && migrateBox.checked && hasUnmigratedLegacyData()) {
+        if (reg.migrateLegacy && hasUnmigratedLegacyData()) {
           try {
             const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
             if (legacyRaw) {
               initialData = mergeLoadedState(JSON.parse(legacyRaw));
               localStorage.setItem(LEGACY_MIGRATED_KEY, "true");
             }
-          } catch (migErr) {
-            console.error("Legacy migration failed:", migErr);
-          }
+          } catch (migErr) {}
         }
 
+        pendingRegistration = null;
         await enterAuthenticatedApp(data.user, initialData);
-        showToast(`Welcome, ${displayName}! Cloud account created.`);
+        showToast(`Welcome, ${reg.displayName}! Cloud account created.`);
       } catch (err) {
         showAuthError(`Could not create account: ${err.message}`);
       } finally {
@@ -790,6 +857,7 @@
       renderSidebar();
       renderCurrentTab();
       refreshFriendsData(false);
+      loadMyAdminAccessAndLogs(false);
     }
 
     async function logoutAccount() {
@@ -821,7 +889,6 @@
       const errBox = document.getElementById("delete-account-error");
       const btn = document.getElementById("confirm-delete-account-btn");
       if (!modal) return;
-
       if (emailEl) emailEl.textContent = activeUserEmail || "your account";
       if (input) input.value = "";
       if (errBox) { errBox.textContent = ""; errBox.classList.add("hidden"); }
@@ -851,7 +918,6 @@
       if (!input || input.value.trim() !== "DELETE") return;
       if (!supabaseClient || !activeUserId) return;
 
-      // Cancel any queued save so it cannot re-upload data after deletion
       clearTimeout(cloudSaveTimer);
       cloudSaveTimer = null;
 
@@ -862,21 +928,10 @@
         const { error } = await supabaseClient.rpc("delete_own_account");
         if (error) throw error;
 
-        // Clean up local browser storage for this account
         if (activeUserEmail) {
-          try {
-            localStorage.removeItem(getUserStorageKey(activeUserEmail));
-          } catch (cleanErr) {
-            console.error("Failed to remove local cache:", cleanErr);
-          }
+          try { localStorage.removeItem(getUserStorageKey(activeUserEmail)); } catch (err) {}
         }
-
-        // Clear local Supabase session (server user is already deleted)
-        try {
-          await supabaseClient.auth.signOut({ scope: "local" });
-        } catch (signOutErr) {
-          // Safe to ignore if session is already gone
-        }
+        try { await supabaseClient.auth.signOut({ scope: "local" }); } catch (err) {}
 
         closeDeleteAccountModal();
         activeUserId = "";
@@ -893,13 +948,10 @@
         showToast("Your account and data have been permanently deleted.", "info");
       } catch (err) {
         if (errBox) {
-          errBox.textContent = `Could not delete account: ${err.message}. Make sure you ran the delete_own_account SQL query in Supabase.`;
+          errBox.textContent = `Could not delete account: ${err.message}`;
           errBox.classList.remove("hidden");
         }
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = "Permanently Delete Account";
-        }
+        if (btn) { btn.disabled = false; btn.textContent = "Permanently Delete Account"; }
       }
     }
 
@@ -936,9 +988,17 @@
 
     function updateISTClock() {
       const el = document.getElementById("ist-clock");
-      if (el) {
-        el.textContent = `${getISTDateStr(0)} · ${getISTTimeStr()}`;
-      }
+      if (el) el.textContent = `${getISTDateStr(0)} · ${getISTTimeStr()}`;
+    }
+
+    function formatDateTimeIN(isoStr) {
+      if (!isoStr) return "Unknown time";
+      const d = new Date(isoStr);
+      if (isNaN(d.getTime())) return "Unknown time";
+      return d.toLocaleString("en-IN", {
+        day: "numeric", month: "short", year: "numeric",
+        hour: "numeric", minute: "2-digit", hour12: true
+      });
     }
 
     // =========================================================================
@@ -946,31 +1006,10 @@
     // =========================================================================
     function createDefaultState() {
       return {
-        counters: {
-          thought: 1,
-          task: 1,
-          checkin: 1,
-          habit: 1,
-          goal: 1,
-          resource: 1,
-          person: 1
-        },
-        thoughts: [],   // { id, text, category, date, timestamp, isPublic }
-        tasks: [],      // { id, title, priority, date, done, isPublic }
-        checkins: [],   // { id, mood, energy, date, timestamp, isPublic }
-        habits: [],     // { id, name, completedDates: [], isPublic }
-        goals: [],      // { id, title, milestones: [{ title, done }], isPublic }
-        resources: [],  // { id, title, author, source, category, status }
-        people: [],     // { id, name, relation, specialDate, note, thanked, addedDate }
-        dictionary: { ...STARTER_DICTIONARY },
-        aiChat: [],     // { role: "user" | "model", text, timestamp }
-        portfolio: {
-          name: "",
-          headline: "",
-          bio: "",
-          skills: [],
-          projects: []
-        }
+        counters: { thought: 1, task: 1, checkin: 1, habit: 1, goal: 1, resource: 1, person: 1 },
+        thoughts: [], tasks: [], checkins: [], habits: [], goals: [],
+        resources: [], people: [], dictionary: { ...STARTER_DICTIONARY },
+        aiChat: [], portfolio: { name: "", headline: "", bio: "", skills: [], projects: [] }
       };
     }
 
@@ -990,40 +1029,20 @@
     function undoLastDelete() {
       if (undoStack.length === 0) return;
       const record = undoStack.pop();
-      if (record.type === "thought") {
-        state.thoughts.push(record.item);
-        showToast(`Restored thought [${record.item.id}]`);
-      } else if (record.type === "task") {
-        state.tasks.push(record.item);
-        showToast(`Restored task [${record.item.id}]`);
-      } else if (record.type === "checkin") {
-        state.checkins.push(record.item);
-        showToast(`Restored check-in [${record.item.id}]`);
-      } else if (record.type === "habit") {
-        state.habits.push(record.item);
-        showToast(`Restored habit [${record.item.id}]`);
-      } else if (record.type === "goal") {
-        state.goals.push(record.item);
-        showToast(`Restored goal [${record.item.id}]`);
-      } else if (record.type === "goal_step") {
+      if (record.type === "thought") { state.thoughts.push(record.item); showToast(`Restored thought [${record.item.id}]`); }
+      else if (record.type === "task") { state.tasks.push(record.item); showToast(`Restored task [${record.item.id}]`); }
+      else if (record.type === "checkin") { state.checkins.push(record.item); showToast(`Restored check-in [${record.item.id}]`); }
+      else if (record.type === "habit") { state.habits.push(record.item); showToast(`Restored habit [${record.item.id}]`); }
+      else if (record.type === "goal") { state.goals.push(record.item); showToast(`Restored goal [${record.item.id}]`); }
+      else if (record.type === "goal_step") {
         const goal = state.goals.find(g => g.id === record.meta.goalId);
         if (goal) {
-          const insertIdx = Math.min(record.meta.stepIndex, goal.milestones.length);
-          goal.milestones.splice(insertIdx, 0, record.item);
+          goal.milestones.splice(Math.min(record.meta.stepIndex, goal.milestones.length), 0, record.item);
           showToast(`Restored step "${record.item.title}" to [${goal.id}]`);
-        } else {
-          showToast("Parent goal no longer exists.", "info");
         }
-      } else if (record.type === "resource") {
-        state.resources.push(record.item);
-        showToast(`Restored resource [${record.item.id}]`);
-      } else if (record.type === "person") {
-        state.people.push(record.item);
-        showToast(`Restored note for ${record.item.name} [${record.item.id}]`);
-      } else if (record.type === "dictionary") {
-        state.dictionary[record.item.word] = record.item.meaning;
-        showToast(`Restored word "${record.item.word}"`);
-      }
+      } else if (record.type === "resource") { state.resources.push(record.item); showToast(`Restored resource [${record.item.id}]`); }
+      else if (record.type === "person") { state.people.push(record.item); showToast(`Restored note for ${record.item.name} [${record.item.id}]`); }
+      else if (record.type === "dictionary") { state.dictionary[record.item.word] = record.item.meaning; showToast(`Restored word "${record.item.word}"`); }
       saveState();
       updateUndoUI();
       renderCurrentTab();
@@ -1034,11 +1053,8 @@
     // =========================================================================
     function esc(str) {
       return String(str ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#39;");
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     }
 
     function showToast(message, type = "success") {
@@ -1064,13 +1080,8 @@
       const sidebar = document.getElementById("sidebar");
       const backdrop = document.getElementById("sidebar-backdrop");
       if (!sidebar || !backdrop) return;
-      if (open) {
-        sidebar.classList.remove("-translate-x-full");
-        backdrop.classList.remove("hidden");
-      } else {
-        sidebar.classList.add("-translate-x-full");
-        backdrop.classList.add("hidden");
-      }
+      if (open) { sidebar.classList.remove("-translate-x-full"); backdrop.classList.remove("hidden"); }
+      else { sidebar.classList.add("-translate-x-full"); backdrop.classList.add("hidden"); }
     }
 
     function copyTextToClipboard(text) {
@@ -1090,11 +1101,8 @@
         const blob = new Blob([content], { type: mimeType });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
+        a.href = url; a.download = filename;
+        document.body.appendChild(a); a.click(); a.remove();
         URL.revokeObjectURL(url);
         showToast(`Downloaded ${filename}`);
       } catch (err) {
@@ -1116,10 +1124,7 @@
       const set = new Set(completedDates);
       let streak = 0;
       let offset = set.has(getISTDateStr(0)) ? 0 : -1;
-      while (set.has(getISTDateStr(offset))) {
-        streak++;
-        offset--;
-      }
+      while (set.has(getISTDateStr(offset))) { streak++; offset--; }
       return streak;
     }
 
@@ -1129,35 +1134,44 @@
     function renderSidebar() {
       const nav = document.getElementById("nav-links");
       if (!nav) return;
-      nav.innerHTML = NAV_ITEMS.map(item => {
-        const active = item.id === activeTab;
-        const badgeCount = item.id === "friends" ? incomingRequests.length : 0;
-        return `
-          <button
-            onclick="switchTab('${item.id}')"
-            class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left font-medium transition ${
-              active
-                ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                : "text-slate-300 hover:bg-slate-800 hover:text-white"
-            }"
-          >
-            <span class="flex items-center gap-3 min-w-0">
-              <span class="text-base leading-none">${item.icon}</span>
-              <span class="truncate">${esc(item.label)}</span>
-            </span>
-            ${badgeCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shrink-0">${badgeCount}</span>` : ""}
-          </button>
-        `;
-      }).join("");
+      nav.innerHTML = NAV_ITEMS
+        .filter(item => !item.adminOnly || isAdminUser())
+        .map(item => {
+          const active = item.id === activeTab;
+          const badgeCount = item.id === "friends" ? incomingRequests.length : 0;
+          return `
+            <button
+              onclick="switchTab('${item.id}')"
+              class="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-left font-medium transition ${
+                active
+                  ? (item.adminOnly ? "bg-amber-600 text-white shadow-md shadow-amber-600/20" : "bg-indigo-600 text-white shadow-md shadow-indigo-600/20")
+                  : (item.adminOnly ? "text-amber-300 hover:bg-amber-950/50" : "text-slate-300 hover:bg-slate-800 hover:text-white")
+              }"
+            >
+              <span class="flex items-center gap-3 min-w-0">
+                <span class="text-base leading-none">${item.icon}</span>
+                <span class="truncate">${esc(item.label)}</span>
+              </span>
+              ${badgeCount > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shrink-0">${badgeCount}</span>` : ""}
+            </button>
+          `;
+        }).join("");
     }
 
     function switchTab(tabId) {
+      if (tabId === "admin" && !isAdminUser()) return;
       activeTab = tabId;
       toggleSidebar(false);
       if (tabId === "friends") {
         viewingFriend = null;
         viewingFriendData = null;
         refreshFriendsData(true);
+      } else if (tabId === "admin") {
+        adminViewingUser = null;
+        adminViewingData = null;
+        loadAdminUsersList();
+      } else if (tabId === "search_export") {
+        loadMyAdminAccessAndLogs(true);
       }
       renderSidebar();
       renderCurrentTab();
@@ -1188,13 +1202,14 @@
         case "ai_assistant": main.innerHTML = renderAIAssistant(); break;
         case "portfolio": main.innerHTML = renderPortfolio(); break;
         case "search_export": main.innerHTML = renderSearchExport(); break;
+        case "admin": main.innerHTML = renderAdminPanel(); break;
         default: main.innerHTML = renderDashboard();
       }
       updateUndoUI();
     }
 
     // =========================================================================
-    // 6. SECTION 1: DAILY DASHBOARD (With Public / Private Toggles)
+    // 6. SECTION: DAILY DASHBOARD
     // =========================================================================
     function renderDashboard() {
       const today = getISTDateStr(0);
@@ -1206,26 +1221,18 @@
       const habitsDoneToday = state.habits.filter(h => h.completedDates.includes(today)).length;
 
       return `
-        <!-- Top Action Strip -->
         <section class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-2xl p-4">
           <div>
             <p class="text-xs text-indigo-400 font-semibold uppercase tracking-wider">Today · ${esc(today)} (IST)</p>
             <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">Your Daily Command Center</h3>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button onclick="switchTab('friends')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
-              👥 Friends
-            </button>
-            <button onclick="exportDailyDashboardTxt('${today}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">
-              📄 Export Today's Dashboard (.txt)
-            </button>
-            <button onclick="switchTab('tomorrow_tasks')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
-              🌙 Plan Tomorrow
-            </button>
+            <button onclick="switchTab('friends')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">👥 Friends</button>
+            <button onclick="exportDailyDashboardTxt('${today}')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">📄 Export Today's Dashboard (.txt)</button>
+            <button onclick="switchTab('tomorrow_tasks')" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">🌙 Plan Tomorrow</button>
           </div>
         </section>
 
-        <!-- Summary KPI Cards -->
         <section class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4">
             <p class="text-xs text-slate-400">Overdue Tasks</p>
@@ -1245,15 +1252,12 @@
           </div>
         </section>
 
-        <!-- Main Grid -->
         <section class="grid grid-cols-1 lg:grid-cols-2 gap-4 sm:gap-6">
-          <!-- Overdue & Today's Tasks -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="font-bold text-white">✅ Today's &amp; Overdue Tasks</h3>
               <button onclick="switchTab('tasks')" class="text-xs text-indigo-400 hover:text-indigo-300">Manage →</button>
             </div>
-
             ${overdueTasks.length > 0 ? `
               <div class="space-y-2">
                 <p class="text-xs font-semibold text-rose-400 uppercase tracking-wide">Overdue (${overdueTasks.length})</p>
@@ -1272,12 +1276,9 @@
                 `).join("")}
               </div>
             ` : ""}
-
             <div class="space-y-2">
               <p class="text-xs font-semibold text-slate-400 uppercase tracking-wide">Today (${todayTasks.length})</p>
-              ${todayTasks.length === 0 ? `
-                <p class="text-sm text-slate-500 py-2">No tasks scheduled for today.</p>
-              ` : todayTasks.map(t => `
+              ${todayTasks.length === 0 ? `<p class="text-sm text-slate-500 py-2">No tasks scheduled for today.</p>` : todayTasks.map(t => `
                 <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
                   <div class="min-w-0 flex-1">
                     <p class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</p>
@@ -1286,24 +1287,19 @@
                   <div class="flex items-center gap-1.5 shrink-0">
                     ${visibilityToggleBtn("task", t.id, t.isPublic)}
                     ${priorityBadge(t.priority)}
-                    <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
-                      ${t.done ? "Undo" : "✓ Done"}
-                    </button>
+                    <button onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">${t.done ? "Undo" : "✓ Done"}</button>
                   </div>
                 </div>
               `).join("")}
             </div>
           </div>
 
-          <!-- All Upcoming Tasks -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="font-bold text-white">📅 All Upcoming Tasks (${upcomingTasks.length})</h3>
               <button onclick="switchTab('tomorrow_tasks')" class="text-xs text-indigo-400 hover:text-indigo-300">Tomorrow →</button>
             </div>
-            ${upcomingTasks.length === 0 ? `
-              <p class="text-sm text-slate-500">No upcoming tasks scheduled yet.</p>
-            ` : `
+            ${upcomingTasks.length === 0 ? `<p class="text-sm text-slate-500">No upcoming tasks scheduled yet.</p>` : `
               <div class="space-y-2 max-h-72 overflow-y-auto pr-1">
                 ${upcomingTasks.map(t => `
                   <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800">
@@ -1322,7 +1318,6 @@
             `}
           </div>
 
-          <!-- Today's Check-In & Habits -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="font-bold text-white">🌤️ Check-In &amp; 🔥 Habits</h3>
@@ -1345,9 +1340,7 @@
               `}
             </div>
             <div class="space-y-2">
-              ${state.habits.length === 0 ? `
-                <p class="text-sm text-slate-500">No habits added yet.</p>
-              ` : state.habits.map(h => {
+              ${state.habits.length === 0 ? `<p class="text-sm text-slate-500">No habits added yet.</p>` : state.habits.map(h => {
                 const done = h.completedDates.includes(today);
                 const streak = calculateStreak(h.completedDates);
                 return `
@@ -1358,9 +1351,7 @@
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                       ${visibilityToggleBtn("habit", h.id, h.isPublic)}
-                      <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${done ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
-                        ${done ? "✓ Done" : "Mark Done"}
-                      </button>
+                      <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-lg text-xs font-semibold transition ${done ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">${done ? "✓ Done" : "Mark Done"}</button>
                     </div>
                   </div>
                 `;
@@ -1368,15 +1359,12 @@
             </div>
           </div>
 
-          <!-- Active Goals Snapshot -->
           <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
             <div class="flex items-center justify-between">
               <h3 class="font-bold text-white">🎯 Goals Progress</h3>
               <button onclick="switchTab('goals')" class="text-xs text-indigo-400 hover:text-indigo-300">Manage →</button>
             </div>
-            ${state.goals.length === 0 ? `
-              <p class="text-sm text-slate-500">No goals created yet.</p>
-            ` : `
+            ${state.goals.length === 0 ? `<p class="text-sm text-slate-500">No goals created yet.</p>` : `
               <div class="space-y-3">
                 ${state.goals.slice(0, 4).map(g => {
                   const total = g.milestones.length;
@@ -1402,15 +1390,12 @@
           </div>
         </section>
 
-        <!-- Dedicated Full-Width Today's Thoughts Card -->
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div class="flex items-center justify-between">
             <h3 class="font-bold text-white">💭 Today's Thoughts (${todayThoughts.length})</h3>
             <button onclick="switchTab('thoughts')" class="text-xs text-indigo-400 hover:text-indigo-300">+ Add Thought →</button>
           </div>
-          ${todayThoughts.length === 0 ? `
-            <p class="text-sm text-slate-500">No thoughts recorded today yet. Capture an idea or reflection!</p>
-          ` : `
+          ${todayThoughts.length === 0 ? `<p class="text-sm text-slate-500">No thoughts recorded today yet.</p>` : `
             <div class="space-y-2.5">
               ${todayThoughts.map(th => `
                 <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1.5">
@@ -1431,8 +1416,7 @@
       `;
     }
 
-    // =========================================================================
-    // 7. SECTION: FRIENDS, MEMBER DIRECTORY DROPDOWN & PUBLIC DASHBOARD
+// 7. SECTION: FRIENDS & DIRECTORY
     // =========================================================================
     function formatMemberSince(isoStr) {
       if (!isoStr) return "Unknown date";
@@ -1589,13 +1573,9 @@
             displayName: prof.display_name || prof.email.split("@")[0]
           };
 
-          if (r.status === "accepted") {
-            friendsList.push(entry);
-          } else if (isRequester) {
-            outgoingRequests.push(entry);
-          } else {
-            incomingRequests.push(entry);
-          }
+          if (r.status === "accepted") friendsList.push(entry);
+          else if (isRequester) outgoingRequests.push(entry);
+          else incomingRequests.push(entry);
         });
 
         renderSidebar();
@@ -1902,9 +1882,7 @@
     }
 
     function renderFriends() {
-      if (viewingFriend) {
-        return renderFriendDashboardView();
-      }
+      if (viewingFriend) return renderFriendDashboardView();
 
       const existingIds = new Set([
         ...friendsList.map(f => f.id),
@@ -1959,9 +1937,7 @@
               ${resultAlreadyConnected ? `
                 <span class="px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-300 font-semibold">Already connected / pending</span>
               ` : `
-                <button onclick="sendFriendRequest('${esc(friendSearchResult.id)}', '${esc(friendSearchResult.email)}')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">
-                  + Send Request
-                </button>
+                <button onclick="sendFriendRequest('${esc(friendSearchResult.id)}', '${esc(friendSearchResult.email)}')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">+ Send Request</button>
               `}
             </div>
           ` : ""}
@@ -2029,7 +2005,7 @@
     }
 
     // =========================================================================
-    // 8. SECTION: THOUGHTS (With Public / Private Selector & Toggle)
+    // 8. SECTION: THOUGHTS
     // =========================================================================
     function renderThoughts() {
       const filtered = state.thoughts
@@ -2090,14 +2066,7 @@
       const category = document.getElementById("thought-category").value;
       const isPublic = readVisibilitySelect("thought-visibility");
       const id = `T${state.counters.thought++}`;
-      state.thoughts.push({
-        id,
-        text,
-        category,
-        date: getISTDateStr(0),
-        timestamp: getISTTimeStr(),
-        isPublic
-      });
+      state.thoughts.push({ id, text, category, date: getISTDateStr(0), timestamp: getISTTimeStr(), isPublic });
       saveState();
       showToast(`Saved ${isPublic ? "public" : "private"} thought [${id}]`);
       renderCurrentTab();
@@ -2114,7 +2083,7 @@
     }
 
     // =========================================================================
-    // 9. SECTION: TASKS (With Privacy Selector, Toggle & Inline Reschedule)
+    // 9. SECTION: TASKS
     // =========================================================================
     function renderTasks() {
       const today = getISTDateStr(0);
@@ -2167,17 +2136,9 @@
                   <p class="text-xs mt-1 ${isOverdue ? "text-rose-400 font-medium" : "text-slate-400"}">Due: ${esc(t.date)}${isOverdue ? " (Overdue)" : ""}</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2 shrink-0">
-                  <input
-                    type="date"
-                    value="${esc(t.date)}"
-                    title="Reschedule task date"
-                    onchange="rescheduleTask('${t.id}', this.value)"
-                    class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200"
-                  />
+                  <input type="date" value="${esc(t.date)}" title="Reschedule task date" onchange="rescheduleTask('${t.id}', this.value)" class="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-xs text-slate-200" />
                   ${visibilityToggleBtn("task", t.id, t.isPublic)}
-                  <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
-                    ${t.done ? "Mark Pending" : "✓ Done"}
-                  </button>
+                  <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">${t.done ? "Mark Pending" : "✓ Done"}</button>
                   <button onclick="deleteTask('${t.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
                 </div>
               </div>
@@ -2236,9 +2197,7 @@
     function renderTomorrowTasks() {
       const today = getISTDateStr(0);
       const tomorrow = getISTDateStr(1);
-      const tomorrowList = state.tasks
-        .filter(t => t.date === tomorrow)
-        .sort((a, b) => Number(a.done) - Number(b.done));
+      const tomorrowList = state.tasks.filter(t => t.date === tomorrow).sort((a, b) => Number(a.done) - Number(b.done));
       const todayPending = state.tasks.filter(t => !t.done && t.date === today);
 
       return `
@@ -2247,9 +2206,7 @@
             <h3 class="text-base sm:text-lg font-bold text-white">🌙 Plan Tomorrow Tonight</h3>
             <p class="text-xs sm:text-sm text-slate-400">Everything you add here is automatically scheduled for <span class="text-indigo-300 font-semibold">${esc(tomorrow)} (IST)</span>.</p>
           </div>
-          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
-            ${tomorrowList.length} Planned
-          </span>
+          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">${tomorrowList.length} Planned</span>
         </section>
 
         <form onsubmit="addTomorrowTask(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
@@ -2266,9 +2223,7 @@
 
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
           <h3 class="font-bold text-white">📋 Tomorrow's Lineup (${tomorrowList.length})</h3>
-          ${tomorrowList.length === 0 ? `
-            <p class="text-sm text-slate-500">Nothing planned for tomorrow yet. Add 2–3 clear priorities above!</p>
-          ` : tomorrowList.map(t => `
+          ${tomorrowList.length === 0 ? `<p class="text-sm text-slate-500">Nothing planned for tomorrow yet.</p>` : tomorrowList.map(t => `
             <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="flex flex-wrap items-center gap-2 min-w-0">
                 <span class="font-mono text-xs text-indigo-400">[${esc(t.id)}]</span>
@@ -2277,9 +2232,7 @@
               </div>
               <div class="flex flex-wrap items-center gap-2 shrink-0">
                 ${visibilityToggleBtn("task", t.id, t.isPublic)}
-                <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">
-                  ${t.done ? "Undo" : "✓ Done Early"}
-                </button>
+                <button onclick="toggleTaskDone('${t.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 hover:bg-emerald-500 text-white"}">${t.done ? "Undo" : "✓ Done Early"}</button>
                 <button onclick="deleteTask('${t.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
               </div>
             </div>
@@ -2301,9 +2254,7 @@
                   </div>
                   <div class="flex items-center gap-2 shrink-0">
                     ${visibilityToggleBtn("task", t.id, t.isPublic)}
-                    <button onclick="moveTaskToTomorrow('${t.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-xs font-semibold">
-                      Move to Tomorrow →
-                    </button>
+                    <button onclick="moveTaskToTomorrow('${t.id}')" class="px-3 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 border border-amber-500/30 text-amber-200 text-xs font-semibold">Move to Tomorrow →</button>
                   </div>
                 </div>
               `).join("")}
@@ -2338,7 +2289,7 @@
     }
 
     // =========================================================================
-    // 11. SECTION: DAILY CHECK-INS (With Privacy Selector & Toggle)
+    // 11. SECTION: DAILY CHECK-INS
     // =========================================================================
     function renderCheckins() {
       const list = state.checkins.slice().reverse();
@@ -2365,9 +2316,7 @@
         </form>
 
         <section class="space-y-2.5">
-          ${list.length === 0 ? `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No check-ins logged yet.</div>
-          ` : list.map(c => `
+          ${list.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No check-ins logged yet.</div>` : list.map(c => `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p class="text-sm font-semibold text-white">Mood: <span class="text-indigo-300">${esc(c.mood)}</span> · Energy: <span class="text-emerald-300">${c.energy}/10</span></p>
@@ -2389,14 +2338,7 @@
       const energy = Number(document.getElementById("checkin-energy").value);
       const isPublic = readVisibilitySelect("checkin-visibility");
       const id = `C${state.counters.checkin++}`;
-      state.checkins.push({
-        id,
-        mood,
-        energy,
-        date: getISTDateStr(0),
-        timestamp: getISTTimeStr(),
-        isPublic
-      });
+      state.checkins.push({ id, mood, energy, date: getISTDateStr(0), timestamp: getISTTimeStr(), isPublic });
       saveState();
       showToast(`Logged ${isPublic ? "public" : "private"} check-in [${id}]`);
       renderCurrentTab();
@@ -2422,40 +2364,21 @@
             <h3 class="text-base sm:text-lg font-bold text-white">🫧 Brain Dump &amp; Worry Jar</h3>
             <p class="text-xs sm:text-sm text-slate-400">Let out whatever is weighing on your mind. When you release it, it dissolves and is erased permanently.</p>
           </div>
-          <span class="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
-            🔒 Zero Storage · Private
-          </span>
+          <span class="px-3 py-1 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">🔒 Zero Storage · Private</span>
         </section>
 
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div id="brain-dump-stage" class="hidden min-h-[160px] flex items-center justify-center p-6 rounded-2xl bg-slate-950 border border-indigo-500/20 overflow-hidden"></div>
-
           <div id="brain-dump-editor" class="space-y-4">
-            <textarea
-              id="brain-dump-input"
-              rows="6"
-              autocomplete="off"
-              autocorrect="off"
-              spellcheck="false"
-              placeholder="Write anything stressing you out, annoying you, or cluttering your head right now... Nothing typed here is ever saved."
-              class="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-sm sm:text-base text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-y"
-            ></textarea>
-
+            <textarea id="brain-dump-input" rows="6" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Write anything stressing you out... Nothing typed here is ever saved." class="w-full px-4 py-3.5 rounded-2xl bg-slate-950 border border-slate-700 text-sm sm:text-base text-slate-100 placeholder-slate-500 focus:outline-none focus:border-indigo-500 leading-relaxed resize-y"></textarea>
             <div class="flex flex-wrap items-center justify-between gap-3">
-              <p class="text-xs text-slate-500">
-                Released words are not stored in the cloud, <code class="text-slate-400">localStorage</code>, exports, or Undo.
-              </p>
+              <p class="text-xs text-slate-500">Released words are not stored in the cloud, <code class="text-slate-400">localStorage</code>, exports, or Undo.</p>
               <div class="flex flex-wrap items-center gap-2.5">
-                <button type="button" onclick="saveBrainDumpAsThought()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">
-                  💭 Save as Thought Instead
-                </button>
-                <button type="button" onclick="releaseBrainDump()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-indigo-600/25 transition">
-                  🫧 Release &amp; Dissolve
-                </button>
+                <button type="button" onclick="saveBrainDumpAsThought()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition">💭 Save as Thought Instead</button>
+                <button type="button" onclick="releaseBrainDump()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-indigo-600/25 transition">🫧 Release &amp; Dissolve</button>
               </div>
             </div>
           </div>
-
           <div id="brain-dump-released-msg" class="hidden p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-center space-y-1">
             <p class="text-sm font-semibold text-emerald-300">✨ Released and permanently erased.</p>
             <p class="text-xs text-slate-400">Those words are gone for good — take a deep breath.</p>
@@ -2473,22 +2396,14 @@
       if (!input || !editor || !stage) return;
 
       const text = input.value.trim();
-      if (!text) {
-        showToast("Write something first before releasing.", "info");
-        return;
-      }
+      if (!text) { showToast("Write something first before releasing.", "info"); return; }
 
       isDissolvingDump = true;
       input.value = "";
       if (releasedMsg) releasedMsg.classList.add("hidden");
       editor.classList.add("hidden");
-
       stage.classList.remove("hidden");
-      stage.innerHTML = `
-        <p id="dissolve-text" class="text-sm sm:text-base text-indigo-200/90 text-center whitespace-pre-wrap break-words max-w-xl transition-all duration-1000 ease-out opacity-100 blur-0 translate-y-0 scale-100">
-          ${esc(text)}
-        </p>
-      `;
+      stage.innerHTML = `<p id="dissolve-text" class="text-sm sm:text-base text-indigo-200/90 text-center whitespace-pre-wrap break-words max-w-xl transition-all duration-1000 ease-out opacity-100 blur-0 translate-y-0 scale-100">${esc(text)}</p>`;
 
       requestAnimationFrame(() => {
         requestAnimationFrame(() => {
@@ -2514,19 +2429,9 @@
       const input = document.getElementById("brain-dump-input");
       if (!input) return;
       const text = input.value.trim();
-      if (!text) {
-        showToast("Write something first to save as a Thought.", "info");
-        return;
-      }
+      if (!text) { showToast("Write something first to save as a Thought.", "info"); return; }
       const id = `T${state.counters.thought++}`;
-      state.thoughts.push({
-        id,
-        text,
-        category: "Personal",
-        date: getISTDateStr(0),
-        timestamp: getISTTimeStr(),
-        isPublic: false
-      });
+      state.thoughts.push({ id, text, category: "Personal", date: getISTDateStr(0), timestamp: getISTTimeStr(), isPublic: false });
       input.value = "";
       saveState();
       showToast(`Saved as private Personal Thought [${id}]`);
@@ -2545,11 +2450,9 @@
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-base sm:text-lg font-bold text-white">🤝 People Who Matter</h3>
-            <p class="text-xs sm:text-sm text-slate-400">Remember friends, family, or teachers who helped you, upcoming birthdays, and little ways to show appreciation.</p>
+            <p class="text-xs sm:text-sm text-slate-400">Remember friends, family, or teachers who helped you and upcoming special dates.</p>
           </div>
-          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
-            ${state.people.length} Saved
-          </span>
+          <span class="px-3 py-1 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">${state.people.length} Saved</span>
         </section>
 
         <form onsubmit="addPersonNote(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
@@ -2571,18 +2474,12 @@
             ["pending", `To Thank (${state.people.filter(p => !p.thanked).length})`],
             ["thanked", `Thanked ✓ (${state.people.filter(p => p.thanked).length})`]
           ].map(([mode, label]) => `
-            <button onclick="peopleFilter='${mode}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${peopleFilter === mode ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
-              ${label}
-            </button>
+            <button onclick="peopleFilter='${mode}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${peopleFilter === mode ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">${label}</button>
           `).join("")}
         </div>
 
         <section class="space-y-3">
-          ${filtered.length === 0 ? `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">
-              No appreciation notes here yet. Add someone who made your day better!
-            </div>
-          ` : filtered.map(p => `
+          ${filtered.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No appreciation notes here yet.</div>` : filtered.map(p => `
             <div class="bg-slate-900 border ${p.thanked ? "border-emerald-500/30" : "border-slate-800"} rounded-2xl p-4 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div class="space-y-1.5 min-w-0">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -2595,9 +2492,7 @@
                 <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(p.note)}</p>
               </div>
               <div class="flex items-center gap-2 shrink-0">
-                <button onclick="togglePersonThanked('${p.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${p.thanked ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
-                  ${p.thanked ? "✓ Thanked" : "Mark Thanked"}
-                </button>
+                <button onclick="togglePersonThanked('${p.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${p.thanked ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">${p.thanked ? "✓ Thanked" : "Mark Thanked"}</button>
                 <button onclick="deletePersonNote('${p.id}')" class="px-3 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete</button>
               </div>
             </div>
@@ -2640,7 +2535,7 @@
     }
 
     // =========================================================================
-    // 14. SECTION: HABITS (With Privacy Selector & Toggle)
+    // 14. SECTION: HABITS
     // =========================================================================
     function renderHabits() {
       const today = getISTDateStr(0);
@@ -2652,9 +2547,7 @@
         </form>
 
         <section class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${state.habits.length === 0 ? `
-            <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No habits tracked yet. Start your first streak above!</div>
-          ` : state.habits.map(h => {
+          ${state.habits.length === 0 ? `<div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No habits tracked yet.</div>` : state.habits.map(h => {
             const doneToday = h.completedDates.includes(today);
             const streak = calculateStreak(h.completedDates);
             return `
@@ -2665,9 +2558,7 @@
                 </div>
                 <div class="flex items-center gap-1.5 shrink-0">
                   ${visibilityToggleBtn("habit", h.id, h.isPublic)}
-                  <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${doneToday ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">
-                    ${doneToday ? "✓ Done Today" : "Log Today"}
-                  </button>
+                  <button onclick="toggleHabitToday('${h.id}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold ${doneToday ? "bg-emerald-600 text-white" : "bg-slate-800 hover:bg-slate-700 text-slate-200"}">${doneToday ? "✓ Done Today" : "Log Today"}</button>
                   <button onclick="deleteHabit('${h.id}')" class="px-2.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">✕</button>
                 </div>
               </div>
@@ -2694,13 +2585,8 @@
       if (!h) return;
       const today = getISTDateStr(0);
       const idx = h.completedDates.indexOf(today);
-      if (idx === -1) {
-        h.completedDates.push(today);
-        showToast(`Logged "${h.name}" for today!`);
-      } else {
-        h.completedDates.splice(idx, 1);
-        showToast(`Unchecked "${h.name}" for today.`, "info");
-      }
+      if (idx === -1) { h.completedDates.push(today); showToast(`Logged "${h.name}" for today!`); }
+      else { h.completedDates.splice(idx, 1); showToast(`Unchecked "${h.name}" for today.`, "info"); }
       saveState();
       renderCurrentTab();
     }
@@ -2716,7 +2602,7 @@
     }
 
     // =========================================================================
-    // 15. SECTION: GOALS & MILESTONES (With Privacy Selector & Toggle)
+    // 15. SECTION: GOALS & MILESTONES
     // =========================================================================
     function renderGoals() {
       return `
@@ -2731,9 +2617,7 @@
         </form>
 
         <section class="space-y-4">
-          ${state.goals.length === 0 ? `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No goals yet. Add your first big goal above!</div>
-          ` : state.goals.map(g => {
+          ${state.goals.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No goals yet.</div>` : state.goals.map(g => {
             const total = g.milestones.length;
             const done = g.milestones.filter(m => m.done).length;
             const pct = total ? Math.round((done / total) * 100) : 0;
@@ -2750,15 +2634,11 @@
                     <button onclick="deleteGoal('${g.id}')" class="px-3 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300">Delete Goal</button>
                   </div>
                 </div>
-
                 <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
                   <div class="h-full bg-indigo-500 rounded-full transition-all" style="width:${pct}%"></div>
                 </div>
-
                 <div class="space-y-2">
-                  ${g.milestones.length === 0 ? `
-                    <p class="text-xs text-slate-500">No steps added yet.</p>
-                  ` : g.milestones.map((m, idx) => `
+                  ${g.milestones.length === 0 ? `<p class="text-xs text-slate-500">No steps added yet.</p>` : g.milestones.map((m, idx) => `
                     <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800">
                       <label class="flex items-center gap-2.5 cursor-pointer min-w-0 flex-1">
                         <input type="checkbox" ${m.done ? "checked" : ""} onchange="toggleGoalStep('${g.id}', ${idx})" class="w-4 h-4 accent-indigo-500 rounded shrink-0" />
@@ -2768,7 +2648,6 @@
                     </div>
                   `).join("")}
                 </div>
-
                 <form onsubmit="addGoalStep(event, '${g.id}')" class="flex gap-2">
                   <input id="step-input-${g.id}" type="text" required placeholder="Add a new step..." class="flex-1 px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
                   <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-white shrink-0">+ Step</button>
@@ -2786,9 +2665,7 @@
       if (!title) return;
       const stepsRaw = document.getElementById("goal-steps").value.trim();
       const isPublic = readVisibilitySelect("goal-visibility");
-      const milestones = stepsRaw
-        ? stepsRaw.split(",").map(s => s.trim()).filter(Boolean).map(s => ({ title: s, done: false }))
-        : [];
+      const milestones = stepsRaw ? stepsRaw.split(",").map(s => s.trim()).filter(Boolean).map(s => ({ title: s, done: false })) : [];
       const id = `G${state.counters.goal++}`;
       state.goals.push({ id, title, milestones, isPublic });
       saveState();
@@ -2864,16 +2741,12 @@
 
         <div class="flex flex-wrap gap-2">
           ${["All", ...RESOURCE_CATEGORIES].map(cat => `
-            <button onclick="resourceFilter='${cat}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${resourceFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">
-              ${esc(cat)}
-            </button>
+            <button onclick="resourceFilter='${cat}';renderCurrentTab();" class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${resourceFilter === cat ? "bg-indigo-600 text-white" : "bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800"}">${esc(cat)}</button>
           `).join("")}
         </div>
 
         <section class="space-y-3">
-          ${filtered.length === 0 ? `
-            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No resources in this category.</div>
-          ` : filtered.map(r => `
+          ${filtered.length === 0 ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No resources in this category.</div>` : filtered.map(r => `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2 text-xs">
@@ -2942,11 +2815,8 @@
           <span>${q ? `Found ${entries.length} result(s) for "${esc(dictSearchQuery.trim())}"` : `Showing all ${entries.length} saved word(s)`}</span>
           ${q ? `<button type="button" onclick="clearDictionarySearch()" class="text-indigo-400 hover:text-indigo-300 font-semibold">Show All Words</button>` : ""}
         </div>
-
         <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          ${entries.length === 0 ? `
-            <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No matching words found.</div>
-          ` : entries.map(([word, meaning]) => `
+          ${entries.length === 0 ? `<div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-slate-500">No matching words found.</div>` : entries.map(([word, meaning]) => `
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex items-start justify-between gap-3">
               <div class="min-w-0">
                 <p class="text-sm font-bold text-indigo-300 capitalize">${esc(word)}</p>
@@ -2971,22 +2841,14 @@
         </form>
 
         <form onsubmit="searchDictionary(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row gap-2.5">
-          <input
-            id="dict-search-input"
-            type="text"
-            value="${esc(dictSearchQuery)}"
-            placeholder="Search a word or meaning in your vault..."
-            class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"
-          />
+          <input id="dict-search-input" type="text" value="${esc(dictSearchQuery)}" placeholder="Search a word or meaning in your vault..." class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
           <div class="flex gap-2 shrink-0">
             <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">🔍 Search</button>
             <button type="button" onclick="clearDictionarySearch()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">Clear</button>
           </div>
         </form>
 
-        <div id="dict-results-container" class="space-y-3">
-          ${renderDictionaryResultsMarkup()}
-        </div>
+        <div id="dict-results-container" class="space-y-3">${renderDictionaryResultsMarkup()}</div>
       `;
     }
 
@@ -3042,38 +2904,30 @@
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 class="text-base font-bold text-white">✨ SecondBrain Smart Assistant</h3>
-            <p class="text-xs text-slate-400">Free &amp; No API Key — answers SecondBrain summaries, math, definitions, Wikipedia knowledge, plus <code class="text-indigo-300">add task ...</code> &amp; <code class="text-indigo-300">add thought ...</code></p>
+            <p class="text-xs text-slate-400">Free &amp; No API Key — summaries, math, definitions, Wikipedia, plus <code class="text-indigo-300">add task ...</code> &amp; <code class="text-indigo-300">add thought ...</code></p>
           </div>
           <button onclick="clearAIChat()" class="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Clear Chat</button>
         </section>
 
         <div class="flex flex-wrap gap-2">
-          ${quickPrompts.map(q => `
-            <button onclick="sendQuickPrompt('${esc(q)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition">${esc(q)}</button>
-          `).join("")}
+          ${quickPrompts.map(q => `<button onclick="sendQuickPrompt('${esc(q)}')" class="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-indigo-300 transition">${esc(q)}</button>`).join("")}
         </div>
 
         <section id="ai-chat-box" class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 min-h-[280px] max-h-[460px] overflow-y-auto">
           ${state.aiChat.length === 0 ? `
             <div class="text-center py-10 space-y-2">
               <p class="text-sm font-semibold text-slate-300">Ask me anything or command your SecondBrain!</p>
-              <p class="text-xs text-slate-500">Try: "Summarize my day", "15% of 240", "define resilience", "What is Python?", or "add task Revise math".</p>
+              <p class="text-xs text-slate-500">Try: "Summarize my day", "15% of 240", "define resilience", or "add task Revise math".</p>
             </div>
           ` : state.aiChat.map(msg => `
             <div class="flex ${msg.role === "user" ? "justify-end" : "justify-start"}">
-              <div class="max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap break-words ${
-                msg.role === "user" ? "bg-indigo-600 text-white" : "bg-slate-950 border border-slate-800 text-slate-200"
-              }">
+              <div class="max-w-[85%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap break-words ${msg.role === "user" ? "bg-indigo-600 text-white" : "bg-slate-950 border border-slate-800 text-slate-200"}">
                 <div>${esc(msg.text)}</div>
                 <div class="text-[10px] mt-1.5 opacity-60">${esc(msg.timestamp || "")}</div>
               </div>
             </div>
           `).join("")}
-          ${aiLoading ? `
-            <div class="flex justify-start">
-              <div class="rounded-2xl px-4 py-2.5 bg-slate-950 border border-slate-800 text-xs text-indigo-300 animate-pulse">Thinking...</div>
-            </div>
-          ` : ""}
+          ${aiLoading ? `<div class="flex justify-start"><div class="rounded-2xl px-4 py-2.5 bg-slate-950 border border-slate-800 text-xs text-indigo-300 animate-pulse">Thinking...</div></div>` : ""}
         </section>
 
         <form onsubmit="handleAISubmit(event)" class="flex gap-2">
@@ -3116,9 +2970,7 @@
         try {
           const expr = clean.replace(/\^/g, "**");
           const val = Function(`"use strict"; return (${expr});`)();
-          if (typeof val === "number" && Number.isFinite(val)) {
-            return `🧮 ${clean} = ${Number(val.toFixed(6))}`;
-          }
+          if (typeof val === "number" && Number.isFinite(val)) return `🧮 ${clean} = ${Number(val.toFixed(6))}`;
         } catch (err) {
           return null;
         }
@@ -3184,8 +3036,8 @@
         const pending = state.tasks
           .filter(t => !t.done)
           .sort((a, b) => (a.date < today ? -1 : 0) - (b.date < today ? -1 : 0) || (rank[a.priority] || 2) - (rank[b.priority] || 2) || a.date.localeCompare(b.date));
-        if (!pending.length) return "🎉 You have zero pending tasks! Great job staying ahead.";
-        return "🎯 Top Recommended Tasks to Tackle Next:\n" + pending.slice(0, 5).map((t, i) => `${i + 1}. [${t.priority}] ${t.title} (Due: ${t.date})`).join("\n");
+        if (!pending.length) return "🎉 You have zero pending tasks!";
+        return "🎯 Top Recommended Tasks:\n" + pending.slice(0, 5).map((t, i) => `${i + 1}. [${t.priority}] ${t.title} (Due: ${t.date})`).join("\n");
       }
 
       if (lower.includes("habit") || lower.includes("streak") || lower.includes("goal")) {
@@ -3193,10 +3045,7 @@
           ? state.habits.map(h => `• ${h.name}: ${calculateStreak(h.completedDates)} day streak`).join("\n")
           : "• No habits tracked yet.";
         const goalLines = state.goals.length
-          ? state.goals.map(g => {
-              const done = g.milestones.filter(m => m.done).length;
-              return `• ${g.title}: ${done}/${g.milestones.length} steps done`;
-            }).join("\n")
+          ? state.goals.map(g => `• ${g.title}: ${g.milestones.filter(m => m.done).length}/${g.milestones.length} steps done`).join("\n")
           : "• No goals added yet.";
         return `🔥 Habit Streaks:\n${habitLines}\n\n🎯 Goals Progress:\n${goalLines}`;
       }
@@ -3236,7 +3085,7 @@
         }
       } catch (err) {}
 
-      return `I couldn't find an online answer for "${q}" right now (you might be offline). You can always ask me to:\n• "Summarize my day"\n• "Prioritize my pending tasks"\n• "Check my habit streaks & goals"\n• Solve math like "15% of 200" or "(12 * 8) + 4"\n• Run "add task ..." or "add thought ..."`;
+      return `I couldn't find an online answer for "${q}" right now. Try "Summarize my day", "15% of 200", or "add task ...".`;
     }
 
     // =========================================================================
@@ -3249,10 +3098,10 @@
           <h3 class="font-bold text-white">💼 Profile Details</h3>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <input id="port-name" type="text" value="${esc(p.name)}" placeholder="Your Name..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
-            <input id="port-headline" type="text" value="${esc(p.headline)}" placeholder="Headline (e.g. Student Developer & Builder)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+            <input id="port-headline" type="text" value="${esc(p.headline)}" placeholder="Headline..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
           </div>
-          <textarea id="port-bio" rows="3" placeholder="Short bio about your goals and interests..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">${esc(p.bio)}</textarea>
-          <input id="port-skills" type="text" value="${esc(p.skills.join(", "))}" placeholder="Skills (comma-separated, e.g. HTML, CSS, JavaScript, Python)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+          <textarea id="port-bio" rows="3" placeholder="Short bio..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white">${esc(p.bio)}</textarea>
+          <input id="port-skills" type="text" value="${esc(p.skills.join(", "))}" placeholder="Skills (comma-separated)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
           <div class="flex flex-wrap gap-2">
             <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Save Profile</button>
             <button type="button" onclick="exportPortfolioTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-semibold transition">📄 Export Portfolio (.txt)</button>
@@ -3279,11 +3128,7 @@
             <p class="text-sm text-indigo-300">${esc(p.headline || "Add your headline above")}</p>
             <p class="text-sm text-slate-300 mt-2 whitespace-pre-wrap">${esc(p.bio || "Your bio will appear here.")}</p>
           </div>
-          ${p.skills.length ? `
-            <div class="flex flex-wrap gap-2">
-              ${p.skills.map(s => `<span class="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200">${esc(s)}</span>`).join("")}
-            </div>
-          ` : ""}
+          ${p.skills.length ? `<div class="flex flex-wrap gap-2">${p.skills.map(s => `<span class="px-2.5 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-xs text-indigo-200">${esc(s)}</span>`).join("")}</div>` : ""}
           <div class="space-y-2.5">
             ${p.projects.map((pr, idx) => `
               <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex items-start justify-between gap-3">
@@ -3345,7 +3190,7 @@
     }
 
     // =========================================================================
-    // 20. SECTION: SEARCH, STATS, EXPORTS & DELETE ACCOUNT
+    // 20. SECTION: SEARCH, STATS, EXPORTS, PRIVACY TOGGLE & DELETE ACCOUNT
     // =========================================================================
     function renderGlobalSearchResultsMarkup() {
       const q = globalSearchQuery.trim().toLowerCase();
@@ -3361,9 +3206,7 @@
       return `
         <div class="space-y-2 max-h-60 overflow-y-auto pt-1">
           <p class="text-xs text-slate-400">${matches.length} result(s) for "${esc(q)}"</p>
-          ${matches.length === 0 ? `<p class="text-sm text-slate-500">No matches found.</p>` : matches.map(m => `
-            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-sm text-slate-200">${esc(m)}</div>
-          `).join("")}
+          ${matches.length === 0 ? `<p class="text-sm text-slate-500">No matches found.</p>` : matches.map(m => `<div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs sm:text-sm text-slate-200">${esc(m)}</div>`).join("")}
         </div>
       `;
     }
@@ -3392,50 +3235,60 @@
             <span class="text-xs text-slate-400 truncate max-w-full">ID: <span class="text-indigo-300 font-medium">${esc(activeUserEmail || "Local")}</span></span>
           </div>
           <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Thoughts</p>
-              <p class="text-xl font-bold text-white mt-0.5">${state.thoughts.length}</p>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Thoughts</p><p class="text-xl font-bold text-white mt-0.5">${state.thoughts.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Tasks Done</p><p class="text-xl font-bold text-emerald-400 mt-0.5">${completedTasks}/${state.tasks.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Check-Ins</p><p class="text-xl font-bold text-sky-300 mt-0.5">${state.checkins.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Habits</p><p class="text-xl font-bold text-amber-300 mt-0.5">${state.habits.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Goals</p><p class="text-xl font-bold text-indigo-300 mt-0.5">${state.goals.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Resources</p><p class="text-xl font-bold text-purple-300 mt-0.5">${state.resources.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">People Notes</p><p class="text-xl font-bold text-rose-300 mt-0.5">${state.people.length}</p></div>
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800"><p class="text-[11px] text-slate-400">Saved Words</p><p class="text-xl font-bold text-teal-300 mt-0.5">${wordCount}</p></div>
+          </div>
+        </section>
+
+        <!-- Admin Support Access Toggle & Transparent Audit Log -->
+        <section class="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="font-bold text-amber-300">🛡️ Admin Support Access</h3>
+              <p class="text-xs text-slate-300 mt-0.5">
+                When ON, admin (<span class="font-mono text-indigo-300">${esc(ADMIN_EMAIL)}</span>) can view your account data for support/moderation. Every view is logged below.
+              </p>
             </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Tasks Done</p>
-              <p class="text-xl font-bold text-emerald-400 mt-0.5">${completedTasks}/${state.tasks.length}</p>
+            <label class="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
+              <span class="text-xs font-semibold ${myAdminAccessEnabled ? "text-emerald-300" : "text-slate-400"}">${myAdminAccessEnabled ? "ON" : "OFF"}</span>
+              <input type="checkbox" ${myAdminAccessEnabled ? "checked" : ""} onchange="toggleMyAdminAccess(this.checked)" class="w-5 h-5 accent-amber-500 cursor-pointer" />
+            </label>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+            <div class="flex items-center justify-between">
+              <p class="text-xs font-semibold text-slate-300">📜 Audit Log — Admin Views of Your Account</p>
+              <button onclick="loadMyAdminAccessAndLogs(true)" class="text-[11px] text-indigo-400 hover:text-indigo-300">↻ Refresh</button>
             </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Check-Ins</p>
-              <p class="text-xl font-bold text-sky-300 mt-0.5">${state.checkins.length}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Habits</p>
-              <p class="text-xl font-bold text-amber-300 mt-0.5">${state.habits.length}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Goals</p>
-              <p class="text-xl font-bold text-indigo-300 mt-0.5">${state.goals.length}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Resources</p>
-              <p class="text-xl font-bold text-purple-300 mt-0.5">${state.resources.length}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">People Notes</p>
-              <p class="text-xl font-bold text-rose-300 mt-0.5">${state.people.length}</p>
-            </div>
-            <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800">
-              <p class="text-[11px] text-slate-400">Saved Words</p>
-              <p class="text-xl font-bold text-teal-300 mt-0.5">${wordCount}</p>
-            </div>
+            ${myAuditLogs.length === 0 ? `
+              <p class="text-xs text-slate-500">No admin views recorded yet.</p>
+            ` : `
+              <div class="space-y-1.5 max-h-40 overflow-y-auto">
+                ${myAuditLogs.map(log => `
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 border-t border-slate-800/70 pt-1.5 first:border-t-0 first:pt-0">
+                    <span class="font-mono text-amber-300">${esc(log.admin_email)}</span>
+                    <span class="text-slate-400">${esc(formatDateTimeIN(log.viewed_at))}</span>
+                  </div>
+                `).join("")}
+              </div>
+            `}
           </div>
         </section>
 
         <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div>
             <h3 class="font-bold text-white">📄 Export to Text (.txt)</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Download your whole journal or pick any specific date to save that day's Daily Dashboard.</p>
+            <p class="text-xs text-slate-400 mt-0.5">Download your whole journal or pick any specific date.</p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <button onclick="exportJournalTxt()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">📄 Export Journal (.txt)</button>
             <div class="flex flex-wrap items-center gap-2">
-              <input id="custom-dashboard-date" type="date" value="${today}" aria-label="Choose date for dashboard export" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-indigo-500" />
+              <input id="custom-dashboard-date" type="date" value="${today}" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-slate-200 focus:outline-none focus:border-indigo-500" />
               <button onclick="exportCustomDateDashboardTxt()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs sm:text-sm font-semibold transition">📅 Export Date Dashboard (.txt)</button>
             </div>
           </div>
@@ -3444,7 +3297,7 @@
         <section class="bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-4">
           <div>
             <h3 class="font-bold text-white">🔄 Backup &amp; Restore (.json)</h3>
-            <p class="text-xs text-slate-400 mt-0.5">Download a full backup or import one anytime to restore everything.</p>
+            <p class="text-xs text-slate-400 mt-0.5">Download a full backup or import one anytime.</p>
           </div>
           <div class="flex flex-wrap items-center gap-3">
             <button onclick="exportBackupJson()" class="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition">⬇️ Export Backup (.json)</button>
@@ -3455,25 +3308,19 @@
           </div>
         </section>
 
-        <!-- Danger Zone: Delete Account -->
         <section class="bg-rose-950/20 border border-rose-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 class="font-bold text-rose-400">🗑️ Danger Zone — Delete Account</h3>
-            <p class="text-xs text-slate-300 mt-0.5">Permanently erase your SecondBrain login, profile, friends, and all cloud data. Export a <strong>.json backup</strong> above first if you want a copy.</p>
+            <p class="text-xs text-slate-300 mt-0.5">Permanently erase your login, profile, friends, audit logs, and all cloud data.</p>
           </div>
-          <button
-            type="button"
-            onclick="openDeleteAccountModal()"
-            class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-semibold transition shrink-0"
-          >Delete Account</button>
+          <button type="button" onclick="openDeleteAccountModal()" class="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs sm:text-sm font-semibold transition shrink-0">Delete Account</button>
         </section>
       `;
     }
 
     function exportCustomDateDashboardTxt() {
       const input = document.getElementById("custom-dashboard-date");
-      const targetDate = (input && input.value) ? input.value : getISTDateStr(0);
-      exportDailyDashboardTxt(targetDate);
+      exportDailyDashboardTxt((input && input.value) ? input.value : getISTDateStr(0));
     }
 
     function exportDailyDashboardTxt(targetDateStr = getISTDateStr(0)) {
@@ -3503,15 +3350,11 @@
         ...(state.habits.length ? state.habits.map(h => `  - [${h.completedDates.includes(targetDateStr) ? "x" : " "}] ${h.name} (Streak: ${calculateStreak(h.completedDates)}d)`) : ["  (None)"]),
         "",
         `--- ACTIVE GOALS ---`,
-        ...(state.goals.length ? state.goals.map(g => {
-          const done = g.milestones.filter(m => m.done).length;
-          return `  - [${g.id}] ${g.title} (${done}/${g.milestones.length} steps)`;
-        }) : ["  (None)"]),
+        ...(state.goals.length ? state.goals.map(g => `  - [${g.id}] ${g.title} (${g.milestones.filter(m => m.done).length}/${g.milestones.length} steps)`) : ["  (None)"]),
         "",
         `--- THOUGHTS ON ${targetDateStr} (${dayThoughts.length}) ---`,
         ...(dayThoughts.length ? dayThoughts.map(th => `  - [${th.id}] (${th.category} · ${th.timestamp}) ${th.text}`) : ["  (None)"])
       ];
-
       downloadTextFile(`dashboard_${targetDateStr}.txt`, lines.join("\n"));
     }
 
@@ -3526,23 +3369,20 @@
         "\n=== CHECK-INS ===",
         ...state.checkins.map(c => `  - [${c.id}] (${c.date} ${c.timestamp}) Mood: ${c.mood}, Energy: ${c.energy}/10`),
         "\n=== HABITS ===",
-        ...state.habits.map(h => `  - [${h.id}] ${h.name} — Streak: ${calculateStreak(h.completedDates)}d (Total: ${h.completedDates.length})`),
+        ...state.habits.map(h => `  - [${h.id}] ${h.name} — Streak: ${calculateStreak(h.completedDates)}d`),
         "\n=== GOALS ===",
         ...state.goals.map(g => `  - [${g.id}] ${g.title}\n` + g.milestones.map(m => `      [${m.done ? "x" : " "}] ${m.title}`).join("\n")),
         "\n=== RESOURCES ===",
-        ...state.resources.map(r => `  - [${r.id}] (${r.status} | ${r.category}) ${r.title} by ${r.author}${r.source ? " | " + r.source : ""}`),
+        ...state.resources.map(r => `  - [${r.id}] (${r.status} | ${r.category}) ${r.title} by ${r.author}`),
         "\n=== PEOPLE WHO MATTER ===",
-        ...state.people.map(p => `  - [${p.thanked ? "✓" : " "}] [${p.id}] ${p.name} (${p.relation})${p.specialDate ? " | Date: " + p.specialDate : ""} — ${p.note}`)
+        ...state.people.map(p => `  - [${p.thanked ? "✓" : " "}] [${p.id}] ${p.name} (${p.relation}) — ${p.note}`)
       ];
       downloadTextFile("journal_backup.txt", lines.join("\n"));
     }
 
     function exportBackupJson() {
-      const safeUser = activeUserEmail
-        ? activeUserEmail.split("@")[0].replace(/[^a-z0-9_-]/gi, "_") + "_"
-        : "";
-      const filename = `second_brain_${safeUser}backup_${getISTDateStr(0)}.json`;
-      downloadTextFile(filename, JSON.stringify(state, null, 2), "application/json;charset=utf-8");
+      const safeUser = activeUserEmail ? activeUserEmail.split("@")[0].replace(/[^a-z0-9_-]/gi, "_") + "_" : "";
+      downloadTextFile(`second_brain_${safeUser}backup_${getISTDateStr(0)}.json`, JSON.stringify(state, null, 2), "application/json;charset=utf-8");
     }
 
     function importBackupJson(e) {
@@ -3553,8 +3393,7 @@
         try {
           const parsed = JSON.parse(String(reader.result || ""));
           if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON structure");
-          const hasKnownKeys = ["thoughts", "tasks", "checkins", "habits", "goals", "resources", "people", "dictionary", "portfolio"]
-            .some(key => key in parsed);
+          const hasKnownKeys = ["thoughts", "tasks", "checkins", "habits", "goals", "resources", "people", "dictionary", "portfolio"].some(k => k in parsed);
           if (!hasKnownKeys) throw new Error("File does not look like a SecondBrain backup");
           state = mergeLoadedState(parsed);
           saveState();
@@ -3566,15 +3405,152 @@
           e.target.value = "";
         }
       };
-      reader.onerror = () => {
-        showToast("Could not read the selected file.", "error");
-        e.target.value = "";
-      };
       reader.readAsText(file);
     }
 
     // =========================================================================
-    // 21. INITIALIZE APP
+    // 21. SECTION: ADMIN PANEL (zudo246@gmail.com ONLY — Logged & Toggle-Gated)
+    // =========================================================================
+    async function loadAdminUsersList() {
+      if (!supabaseClient || !isAdminUser()) return;
+      adminLoading = true;
+      renderCurrentTab();
+      try {
+        const { data, error } = await supabaseClient.rpc("admin_list_users");
+        if (error) throw error;
+        adminUsersList = Array.isArray(data) ? data : [];
+      } catch (err) {
+        showToast(`Admin list error: ${err.message}`, "error");
+      } finally {
+        adminLoading = false;
+        if (activeTab === "admin") renderCurrentTab();
+      }
+    }
+
+    async function openAdminUserView(uid) {
+      const user = adminUsersList.find(u => u.id === uid);
+      if (!user) return;
+      if (!user.allow_admin_access) {
+        showToast("This user has turned OFF Admin Support Access.", "error");
+        return;
+      }
+      adminViewingUser = user;
+      adminViewingData = null;
+      adminLoading = true;
+      renderCurrentTab();
+      try {
+        const { data, error } = await supabaseClient.rpc("admin_view_user_data", { target_uid: uid });
+        if (error) throw error;
+        adminViewingData = data || {};
+        showToast(`Opened ${user.display_name}'s data (recorded in their Audit Log).`, "info");
+      } catch (err) {
+        showToast(`Access denied: ${err.message}`, "error");
+        adminViewingUser = null;
+      } finally {
+        adminLoading = false;
+        if (activeTab === "admin") renderCurrentTab();
+      }
+    }
+
+    function closeAdminUserView() {
+      adminViewingUser = null;
+      adminViewingData = null;
+      renderCurrentTab();
+    }
+
+    function renderAdminPanel() {
+      if (!isAdminUser()) {
+        return `<div class="bg-slate-900 border border-rose-500/40 rounded-2xl p-8 text-center text-sm text-rose-300">Unauthorized: Admin access only.</div>`;
+      }
+
+      if (adminViewingUser) {
+        const u = adminViewingUser;
+        const d = adminViewingData || {};
+        const thoughts = Array.isArray(d.thoughts) ? d.thoughts : [];
+        const tasks = Array.isArray(d.tasks) ? d.tasks : [];
+
+        return `
+          <section class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-amber-500/40 rounded-2xl p-4">
+            <div>
+              <p class="text-xs text-amber-400 font-semibold uppercase tracking-wider">🛡️ Admin Support View · Logged in User's Audit Log</p>
+              <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">${esc(u.display_name)} <span class="text-xs font-normal text-slate-400">(${esc(u.email)})</span></h3>
+            </div>
+            <button onclick="closeAdminUserView()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">← Back to Users</button>
+          </section>
+
+          ${adminLoading ? `<div class="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-sm text-amber-300 animate-pulse">Loading user data...</div>` : `
+            <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 class="font-bold text-white">✅ Tasks (${tasks.length})</h3>
+                <div class="space-y-2 max-h-96 overflow-y-auto">
+                  ${tasks.length === 0 ? `<p class="text-sm text-slate-500">No tasks.</p>` : tasks.map(t => `
+                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="text-sm font-medium ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</span>
+                        <span class="text-[10px] px-2 py-0.5 rounded bg-slate-800 text-slate-300 shrink-0">${t.isPublic ? "🌐 Public" : "🔒 Private"}</span>
+                      </div>
+                      <p class="text-[11px] text-slate-500 mt-0.5">[${esc(t.id)}] · Due ${esc(t.date)} · ${esc(t.priority)}</p>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                <h3 class="font-bold text-white">💭 Thoughts (${thoughts.length})</h3>
+                <div class="space-y-2 max-h-96 overflow-y-auto">
+                  ${thoughts.length === 0 ? `<p class="text-sm text-slate-500">No thoughts.</p>` : thoughts.map(th => `
+                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                      <div class="flex items-center justify-between gap-2 text-[11px]">
+                        <span class="text-indigo-400 font-mono">[${esc(th.id)}] · ${esc(th.category)} · ${esc(th.date)}</span>
+                        <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300">${th.isPublic ? "🌐 Public" : "🔒 Private"}</span>
+                      </div>
+                      <p class="text-sm text-slate-200 whitespace-pre-wrap break-words">${esc(th.text)}</p>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+            </section>
+          `}
+        `;
+      }
+
+      return `
+        <section class="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 class="text-base sm:text-lg font-bold text-amber-300">🛡️ Admin Support Panel</h3>
+            <p class="text-xs text-slate-300 mt-0.5">You can view data only for users whose toggle is <strong>ON</strong>. Every view is automatically logged in their Audit Log.</p>
+          </div>
+          <button onclick="loadAdminUsersList()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
+        </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <h3 class="font-bold text-white">Registered Users (${adminUsersList.length})</h3>
+          ${adminLoading ? `<p class="text-sm text-amber-300 animate-pulse">Loading users...</p>` : adminUsersList.length === 0 ? `<p class="text-sm text-slate-500">No users found.</p>` : `
+            <div class="space-y-2">
+              ${adminUsersList.map(u => `
+                <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-bold text-white truncate">${esc(u.display_name)} <span class="font-normal text-slate-400">— ${esc(u.email)}</span></p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Member since ${esc(formatMemberSince(u.member_since))}</p>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <span class="px-2.5 py-1 rounded-lg text-[11px] font-semibold ${u.allow_admin_access ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30" : "bg-slate-800 text-slate-400 border border-slate-700"}">
+                      ${u.allow_admin_access ? "Access ON" : "Access OFF"}
+                    </span>
+                    <button onclick="openAdminUserView('${esc(u.id)}')" ${u.allow_admin_access ? "" : "disabled"} class="px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${u.allow_admin_access ? "bg-amber-600 hover:bg-amber-500 text-white" : "bg-slate-800 text-slate-500 cursor-not-allowed"}">
+                      Inspect Data
+                    </button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </section>
+      `;
+    }
+
+    // =========================================================================
+    // 22. INITIALIZE APP
     // =========================================================================
     window.addEventListener("DOMContentLoaded", async () => {
       updateISTClock();
