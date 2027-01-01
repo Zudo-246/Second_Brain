@@ -336,7 +336,7 @@
       { id: "friends", icon: "👥", label: "Friends", subtitle: "Add friends by email and view public dashboards" },
       { id: "thoughts", icon: "💭", label: "Thoughts", subtitle: "Capture ideas, reflections, and lessons" },
       { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage tasks, priorities, dates & privacy" },
-      { id: "calendar", label: "Calendar", icon: "📅" },
+      { id: "calendar", icon: "📅", label: "Calendar", subtitle: "Monthly view, events, tasks, habits & reminders" },
       { id: "tomorrow_tasks", icon: "🌙", label: "Tasks for Tomorrow", subtitle: "Plan tomorrow tonight and roll over tasks" },
       { id: "checkins", icon: "🌤️", label: "Daily Check-In", subtitle: "Track your mood and energy levels" },
       { id: "brain_dump", icon: "🫧", label: "Brain Dump", subtitle: "Private worry jar — zero storage" },
@@ -1287,13 +1287,13 @@
       if (titleEl) titleEl.textContent = `${meta.icon} ${meta.label}`;
       if (subEl) subEl.textContent = meta.subtitle;
       if (!main) return;
-      else if (activeTab === "calendar") main.innerHTML = renderCalendar();
 
       switch (activeTab) {
         case "dashboard": main.innerHTML = renderDashboard(); break;
         case "friends": main.innerHTML = renderFriends(); break;
         case "thoughts": main.innerHTML = renderThoughts(); break;
         case "tasks": main.innerHTML = renderTasks(); break;
+        case "calendar": main.innerHTML = renderCalendar(); break;
         case "tomorrow_tasks": main.innerHTML = renderTomorrowTasks(); break;
         case "checkins": main.innerHTML = renderCheckins(); break;
         case "brain_dump": main.innerHTML = renderBrainDump(); break;
@@ -1738,38 +1738,38 @@
         friendSearchResult = null;
         friendSearchQuery = "";
         showToast(`Friend request sent to ${email}!`);
+        triggerFriendPush(
+          addresseeId,
+          "New Friend Request",
+          `${activeUserDisplayName || activeUserEmail} sent you a friend request!`,
+          "friend-request"
+        );
         await refreshFriendsData(true);
       } catch (err) {
         showToast(`Could not send request: ${err.message}`, "error");
-        triggerFriendPush(
-       addresseeId,
-       "New Friend Request",
-       `${activeUserDisplayName || activeUserEmail} sent you a friend request!`,
-       "friend-request"
-     );
       }
     }
 
     async function acceptFriendRequest(friendshipId, name) {
       try {
+        const reqObj = incomingRequests.find(r => r.friendshipId === friendshipId);
         const { error } = await supabaseClient
           .from("friendships")
           .update({ status: "accepted" })
           .eq("id", friendshipId);
         if (error) throw error;
         showToast(`You and ${name} are now friends!`);
+        if (reqObj) {
+          triggerFriendPush(
+            reqObj.id,
+            "Friend Request Accepted!",
+            `${activeUserDisplayName || activeUserEmail} accepted your friend request.`,
+            "friend-accepted"
+          );
+        }
         await refreshFriendsData(true);
       } catch (err) {
         showToast(`Could not accept request: ${err.message}`, "error");
-        const reqObj = incomingRequests.find(r => r.friendshipId === friendshipId);
-     if (reqObj) {
-       triggerFriendPush(
-         reqObj.id,
-         "Friend Request Accepted!",
-         `${activeUserDisplayName || activeUserEmail} accepted your friend request.`,
-         "friend-accepted"
-       );
-     }
       }
     }
 
