@@ -106,6 +106,42 @@
     </div>
   </div>
 
+  <!-- Quick Command Palette Modal (Ctrl+K / Cmd+K) -->
+  <div id="cmd-palette-modal" class="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm flex items-start justify-center pt-[10vh] px-4 hidden" onclick="if(event.target === this) closeCommandPalette()">
+    <div class="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[75vh]">
+      <!-- Search Input Bar -->
+      <div class="flex items-center gap-3 px-4 py-3.5 border-b border-slate-800">
+        <span class="text-slate-400 text-base">🔍</span>
+        <input
+          id="cmd-palette-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Search tabs, tasks, notes... or type 'add task ...'"
+          oninput="handleCommandPaletteInput(this.value)"
+          onkeydown="handleCommandPaletteKeydown(event)"
+          class="flex-1 bg-transparent text-sm sm:text-base text-white placeholder-slate-500 focus:outline-none"
+        />
+        <button type="button" onclick="closeCommandPalette()" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-300 shrink-0">ESC</button>
+      </div>
+
+      <!-- Results List -->
+      <div id="cmd-palette-results" class="flex-1 overflow-y-auto p-2 space-y-1">
+        <!-- Rendered by JS -->
+      </div>
+
+      <!-- Keyboard Hints Footer -->
+      <div class="px-4 py-2 border-t border-slate-800 bg-slate-950/70 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <div class="flex items-center gap-3">
+          <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">↑</kbd> <kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">↓</kbd> navigate</span>
+          <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">Enter</kbd> select</span>
+          <span><kbd class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">Esc</kbd> close</span>
+        </div>
+        <span id="cmd-palette-count"></span>
+      </div>
+    </div>
+  </div>
+
   <!-- Mobile Sidebar Backdrop -->
   <div id="sidebar-backdrop" class="fixed inset-0 bg-black/60 z-30 hidden md:hidden" onclick="toggleSidebar(false)"></div>
 
@@ -165,6 +201,16 @@
 
       <!-- Persistent Undo Button -->
       <div class="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          onclick="openCommandPalette()"
+          title="Open Quick Command Palette (Ctrl+K / Cmd+K)"
+          class="inline-flex items-center gap-2 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-300 hover:text-white transition"
+        >
+          <span>🔍</span>
+          <span class="hidden lg:inline">Quick Search</span>
+          <kbd class="hidden sm:inline px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-[10px] font-mono text-slate-400">Ctrl K</kbd>
+        </button>
         <button id="header-logout-btn" onclick="logoutAccount()" title="Log out / switch account ID" class="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-medium text-slate-200 transition hidden">
           <span id="header-user-name" class="hidden sm:inline max-w-[110px] truncate">Account</span>
           <span class="text-indigo-300 font-semibold">⇄</span>
@@ -4249,6 +4295,349 @@
         </section>
       `;
     }
+
+    // =========================================================================
+    // 21B. SECTION: QUICK COMMAND PALETTE (Ctrl+K / Cmd+K)
+    // =========================================================================
+    const MAX_RESULTS_PER_GROUP = 6; // Adjustable: max search hits shown per category
+    let cmdPaletteOpen = false;
+    let cmdPaletteQuery = "";
+    let cmdPaletteItems = [];
+    let cmdPaletteActiveIdx = 0;
+
+    function openCommandPalette() {
+      if (!activeUserId) return; // Don't open while logged out
+      const modal = document.getElementById("cmd-palette-modal");
+      const input = document.getElementById("cmd-palette-input");
+      if (!modal || !input) return;
+
+      cmdPaletteOpen = true;
+      cmdPaletteQuery = "";
+      cmdPaletteActiveIdx = 0;
+      input.value = "";
+      modal.classList.remove("hidden");
+      renderCommandPaletteResults();
+      setTimeout(() => input.focus(), 20);
+    }
+
+    function closeCommandPalette() {
+      const modal = document.getElementById("cmd-palette-modal");
+      if (modal) modal.classList.add("hidden");
+      cmdPaletteOpen = false;
+    }
+
+    function handleCommandPaletteInput(val) {
+      cmdPaletteQuery = val;
+      cmdPaletteActiveIdx = 0;
+      renderCommandPaletteResults();
+    }
+
+    // Builds the combined list of Quick Actions, Tabs, and Live Search hits
+    function buildCommandPaletteItems(rawQuery) {
+      const q = (rawQuery || "").trim();
+      const lower = q.toLowerCase();
+      const items = [];
+
+      // 1. Quick Actions (always smart-matched at the top)
+      if (lower.startsWith("add task ") && q.slice(9).trim()) {
+        const title = q.slice(9).trim();
+        items.push({
+          group: "Quick Action",
+          icon: "✅",
+          title: `Add Task: "${title}"`,
+          subtitle: `Due today (${getISTDateStr(0)}) · Private`,
+          action: () => {
+            const id = `K${state.counters.task++}`;
+            state.tasks.push({ id, title, priority: "Medium", date: getISTDateStr(0), done: false, isPublic: false });
+            saveState();
+            showToast(`Added task [${id}] via Quick Command!`);
+            renderCurrentTab();
+          }
+        });
+      }
+
+      if (lower.startsWith("add thought ") && q.slice(12).trim()) {
+        const text = q.slice(12).trim();
+        items.push({
+          group: "Quick Action",
+          icon: "💭",
+          title: `Save Thought: "${text}"`,
+          subtitle: `General · Private`,
+          action: () => {
+            const id = `T${state.counters.thought++}`;
+            state.thoughts.push({ id, text, category: "General", date: getISTDateStr(0), timestamp: getISTTimeStr(), isPublic: false });
+            saveState();
+            showToast(`Saved thought [${id}] via Quick Command!`);
+            renderCurrentTab();
+          }
+        });
+      }
+
+      if (!q || "new event add event calendar schedule".includes(lower) || lower.includes("event")) {
+        items.push({
+          group: "Quick Action",
+          icon: "🎉",
+          title: "New Calendar Event",
+          subtitle: `Jump to Calendar & open the Event form (${getISTDateStr(0)})`,
+          action: () => {
+            selectedCalendarDate = getISTDateStr(0);
+            calendarAddType = "event";
+            switchTab("calendar");
+          }
+        });
+      }
+
+      if (!q) {
+        items.push({
+          group: "Quick Action",
+          icon: "➕",
+          title: "Tip: Type 'add task Buy milk' or 'add thought ...'",
+          subtitle: "Quickly capture tasks or thoughts without leaving your page",
+          action: () => {
+            const input = document.getElementById("cmd-palette-input");
+            if (input) {
+              input.value = "add task ";
+              handleCommandPaletteInput("add task ");
+              input.focus();
+            }
+          },
+          keepOpen: true
+        });
+      }
+
+      // 2. Navigation Tabs
+      const matchingTabs = NAV_ITEMS
+        .filter(n => !n.adminOnly || isAdminUser())
+        .filter(n => !lower || n.label.toLowerCase().includes(lower) || (n.subtitle || "").toLowerCase().includes(lower));
+
+      matchingTabs.forEach(tab => {
+        items.push({
+          group: "Go to Tab",
+          icon: tab.icon,
+          title: tab.label,
+          subtitle: tab.subtitle || "",
+          action: () => switchTab(tab.id)
+        });
+      });
+
+      // 3. Live Search Across Saved SecondBrain Data (only when user types something)
+      if (lower.length >= 2) {
+        let count = 0;
+
+        // Events
+        count = 0;
+        for (const ev of (Array.isArray(state.events) ? state.events : [])) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((ev.title || "").toLowerCase().includes(lower) || (ev.note || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "Events",
+              icon: "📅",
+              title: `${ev.time || ""} ${ev.title}`.trim(),
+              subtitle: `Event · ${ev.date} [${ev.id}]`,
+              action: () => {
+                const [y, m] = ev.date.split("-").map(Number);
+                calendarYear = y;
+                calendarMonth = m - 1;
+                selectedCalendarDate = ev.date;
+                switchTab("calendar");
+              }
+            });
+            count++;
+          }
+        }
+
+        // Tasks
+        count = 0;
+        for (const t of state.tasks) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((t.title || "").toLowerCase().includes(lower) || (t.id || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "Tasks",
+              icon: t.done ? "☑️" : "✅",
+              title: t.title,
+              subtitle: `${t.done ? "Done" : "Pending"} · ${t.priority} · Due ${t.date} [${t.id}]`,
+              action: () => switchTab("tasks")
+            });
+            count++;
+          }
+        }
+
+        // Thoughts
+        count = 0;
+        for (const th of state.thoughts) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((th.text || "").toLowerCase().includes(lower) || (th.category || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "Thoughts",
+              icon: "💭",
+              title: th.text.length > 70 ? th.text.slice(0, 70) + "..." : th.text,
+              subtitle: `${th.category} · ${th.date} [${th.id}]`,
+              action: () => switchTab("thoughts")
+            });
+            count++;
+          }
+        }
+
+        // Resources
+        count = 0;
+        for (const r of state.resources) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((r.title || "").toLowerCase().includes(lower) || (r.author || "").toLowerCase().includes(lower) || (r.category || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "Resources",
+              icon: "📚",
+              title: r.title,
+              subtitle: `${r.category} · ${r.author} [${r.id}]`,
+              action: () => switchTab("resources")
+            });
+            count++;
+          }
+        }
+
+        // Goals
+        count = 0;
+        for (const g of state.goals) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((g.title || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "Goals",
+              icon: "🎯",
+              title: g.title,
+              subtitle: `${g.milestones.filter(m => m.done).length}/${g.milestones.length} steps [${g.id}]`,
+              action: () => switchTab("goals")
+            });
+            count++;
+          }
+        }
+
+        // People Who Matter
+        count = 0;
+        for (const p of state.people) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if ((p.name || "").toLowerCase().includes(lower) || (p.note || "").toLowerCase().includes(lower) || (p.relation || "").toLowerCase().includes(lower)) {
+            items.push({
+              group: "People Who Matter",
+              icon: "🤝",
+              title: p.name,
+              subtitle: `${p.relation} · ${p.note.slice(0, 45)}`,
+              action: () => switchTab("people")
+            });
+            count++;
+          }
+        }
+
+        // Word Vault
+        count = 0;
+        for (const [word, meaning] of Object.entries(state.dictionary || {})) {
+          if (count >= MAX_RESULTS_PER_GROUP) break;
+          if (word.toLowerCase().includes(lower) || String(meaning).toLowerCase().includes(lower)) {
+            items.push({
+              group: "Word Vault",
+              icon: "📖",
+              title: word,
+              subtitle: String(meaning),
+              action: () => switchTab("dictionary")
+            });
+            count++;
+          }
+        }
+      }
+
+      return items;
+    }
+
+    function renderCommandPaletteResults() {
+      const box = document.getElementById("cmd-palette-results");
+      const countEl = document.getElementById("cmd-palette-count");
+      if (!box) return;
+
+      cmdPaletteItems = buildCommandPaletteItems(cmdPaletteQuery);
+      if (cmdPaletteActiveIdx >= cmdPaletteItems.length) cmdPaletteActiveIdx = Math.max(0, cmdPaletteItems.length - 1);
+      if (countEl) countEl.textContent = `${cmdPaletteItems.length} result${cmdPaletteItems.length === 1 ? "" : "s"}`;
+
+      if (cmdPaletteItems.length === 0) {
+        box.innerHTML = `<div class="py-10 text-center text-sm text-slate-500">No matches for "${esc(cmdPaletteQuery)}".</div>`;
+        return;
+      }
+
+      let lastGroup = "";
+      box.innerHTML = cmdPaletteItems.map((item, idx) => {
+        const isActive = idx === cmdPaletteActiveIdx;
+        const groupHeader = item.group !== lastGroup
+          ? `<div class="px-3 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">${esc(item.group)}</div>`
+          : "";
+        lastGroup = item.group;
+
+        return `
+          ${groupHeader}
+          <button
+            type="button"
+            data-cmd-idx="${idx}"
+            onmouseenter="cmdPaletteActiveIdx=${idx}; updateCommandPaletteHighlight();"
+            onclick="executeCommandPaletteItem(${idx})"
+            class="cmd-palette-row w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-left transition ${isActive ? "bg-indigo-600/30 border border-indigo-500/50 text-white" : "border border-transparent text-slate-200 hover:bg-slate-800/70"}"
+          >
+            <span class="text-base shrink-0">${item.icon}</span>
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-semibold truncate">${esc(item.title)}</p>
+              ${item.subtitle ? `<p class="text-[11px] text-slate-400 truncate">${esc(item.subtitle)}</p>` : ""}
+            </div>
+            ${isActive ? `<span class="text-[10px] text-indigo-300 font-mono shrink-0">↵</span>` : ""}
+          </button>
+        `;
+      }).join("");
+    }
+
+    function updateCommandPaletteHighlight() {
+      const rows = document.querySelectorAll(".cmd-palette-row");
+      rows.forEach(row => {
+        const idx = Number(row.getAttribute("data-cmd-idx"));
+        if (idx === cmdPaletteActiveIdx) {
+          row.className = "cmd-palette-row w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-left transition bg-indigo-600/30 border border-indigo-500/50 text-white";
+          row.scrollIntoView({ block: "nearest" });
+        } else {
+          row.className = "cmd-palette-row w-full px-3 py-2.5 rounded-xl flex items-center gap-3 text-left transition border border-transparent text-slate-200 hover:bg-slate-800/70";
+        }
+      });
+    }
+
+    function executeCommandPaletteItem(idx) {
+      const item = cmdPaletteItems[idx];
+      if (!item) return;
+      if (!item.keepOpen) closeCommandPalette();
+      item.action();
+    }
+
+    function handleCommandPaletteKeydown(e) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (cmdPaletteItems.length === 0) return;
+        cmdPaletteActiveIdx = (cmdPaletteActiveIdx + 1) % cmdPaletteItems.length;
+        updateCommandPaletteHighlight();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (cmdPaletteItems.length === 0) return;
+        cmdPaletteActiveIdx = (cmdPaletteActiveIdx - 1 + cmdPaletteItems.length) % cmdPaletteItems.length;
+        updateCommandPaletteHighlight();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        executeCommandPaletteItem(cmdPaletteActiveIdx);
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        closeCommandPalette();
+      }
+    }
+
+    // Global Ctrl+K / Cmd+K shortcut listener
+    document.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        if (cmdPaletteOpen) closeCommandPalette();
+        else openCommandPalette();
+      } else if (e.key === "Escape" && cmdPaletteOpen) {
+        closeCommandPalette();
+      }
+    });
 
     // =========================================================================
     // 22. INITIALIZE APP
