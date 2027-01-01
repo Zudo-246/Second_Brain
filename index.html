@@ -336,6 +336,7 @@
       { id: "friends", icon: "👥", label: "Friends", subtitle: "Add friends by email and view public dashboards" },
       { id: "thoughts", icon: "💭", label: "Thoughts", subtitle: "Capture ideas, reflections, and lessons" },
       { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage tasks, priorities, dates & privacy" },
+      { id: "calendar", label: "Calendar", icon: "📅" },
       { id: "tomorrow_tasks", icon: "🌙", label: "Tasks for Tomorrow", subtitle: "Plan tomorrow tonight and roll over tasks" },
       { id: "checkins", icon: "🌤️", label: "Daily Check-In", subtitle: "Track your mood and energy levels" },
       { id: "brain_dump", icon: "🫧", label: "Brain Dump", subtitle: "Private worry jar — zero storage" },
@@ -359,6 +360,20 @@
     let thoughtFilter = "All";
     let taskFilter = "all";
     let resourceFilter = "All";
+    // Calendar state (Google Calendar–style monthly view)
+   const _initIST = new Date(Date.now() + 5.5 * 3600000);
+   let calendarYear = _initIST.getUTCFullYear();
+   let calendarMonth = _initIST.getUTCMonth(); // 0 = Jan, 11 = Dec
+   let selectedCalendarDate = getISTDateStr(0);
+   let calendarAddType = "event";
+   let calendarLayers = {
+     events: true,
+     tasks: true,
+     habits: true,
+     thoughts: true,
+     checkins: true,
+     people: true
+   };
     let dictSearchQuery = "";
     let globalSearchQuery = "";
     let peopleFilter = "all";
@@ -593,6 +608,7 @@
         counters: { ...def.counters, ...(parsed.counters || {}) },
         thoughts: normalizePrivateFlag(parsed.thoughts),
         tasks: normalizePrivateFlag(parsed.tasks),
+        events: normalizePrivateFlag(parsed.events),
         checkins: normalizePrivateFlag(parsed.checkins),
         habits: normalizePrivateFlag(parsed.habits),
         goals: normalizePrivateFlag(parsed.goals),
@@ -1092,8 +1108,8 @@
     // =========================================================================
     function createDefaultState() {
       return {
-        counters: { thought: 1, task: 1, checkin: 1, habit: 1, goal: 1, resource: 1, person: 1 },
-        thoughts: [], tasks: [], checkins: [], habits: [], goals: [],
+        counters: { thought: 1, task: 1, checkin: 1, habit: 1, goal: 1, resource: 1, person: 1, event: 1, },
+        thoughts: [], tasks: [], events: [], checkins: [], habits: [], goals: [],
         resources: [], customResourceCategories: [], people: [], dictionary: { ...STARTER_DICTIONARY },
         aiChat: [], portfolio: { name: "", headline: "", bio: "", skills: [], projects: [] }
       };
@@ -1271,6 +1287,7 @@
       if (titleEl) titleEl.textContent = `${meta.icon} ${meta.label}`;
       if (subEl) subEl.textContent = meta.subtitle;
       if (!main) return;
+      else if (activeTab === "calendar") main.innerHTML = renderCalendar();
 
       switch (activeTab) {
         case "dashboard": main.innerHTML = renderDashboard(); break;
@@ -2129,6 +2146,370 @@
       `;
     }
 
+    // =========================================================================
+    // SECTION: GOOGLE CALENDAR–STYLE MONTHLY VIEW & EVENTS
+    // =========================================================================
+    function toggleCalendarLayer(layerKey) {
+      calendarLayers[layerKey] = !calendarLayers[layerKey];
+      renderCurrentTab();
+    }
+
+    function changeCalendarMonth(delta) {
+      calendarMonth += delta;
+      if (calendarMonth < 0) { calendarMonth = 11; calendarYear--; }
+      if (calendarMonth > 11) { calendarMonth = 0; calendarYear++; }
+      renderCurrentTab();
+    }
+
+    function goCalendarToday() {
+      const todayStr = getISTDateStr(0);
+      const [y, m] = todayStr.split("-").map(Number);
+      calendarYear = y;
+      calendarMonth = m - 1;
+      selectedCalendarDate = todayStr;
+      renderCurrentTab();
+    }
+
+    function selectCalendarDate(dateStr) {
+      selectedCalendarDate = dateStr;
+      renderCurrentTab();
+    }
+
+    function getItemsForDate(dateStr) {
+      const eventsList = (Array.isArray(state.events) ? state.events : [])
+        .filter(ev => ev.date === dateStr)
+        .sort((a, b) => (a.time || "").localeCompare(b.time || ""));
+      const tasksList = state.tasks.filter(t => t.date === dateStr);
+      const thoughtsList = state.thoughts.filter(th => th.date === dateStr);
+      const checkinsList = state.checkins.filter(c => c.date === dateStr);
+      const habitsDone = state.habits.filter(h => Array.isArray(h.completedDates) && h.completedDates.includes(dateStr));
+      const mmdd = dateStr.slice(5);
+      const peopleList = state.people.filter(p => p.specialDate && p.specialDate.slice(5) === mmdd);
+      return { eventsList, tasksList, thoughtsList, checkinsList, habitsDone, peopleList };
+    }
+
+    function addCalendarEvent(e) {
+      e.preventDefault();
+      if (!Array.isArray(state.events)) state.events = [];
+      const title = document.getElementById("cal-ev-title").value.trim();
+      const time = document.getElementById("cal-ev-time").value || "09:00";
+      const note = document.getElementById("cal-ev-note").value.trim();
+      if (!title) return;
+      if (!state.counters.event) state.counters.event = 1;
+      const id = `E${state.counters.event++}`;
+      state.events.push({ id, title, date: selectedCalendarDate, time, note, isPublic: false });
+      saveState();
+      showToast(`Event [${id}] scheduled for ${selectedCalendarDate} at ${time} IST`);
+      renderCurrentTab();
+    }
+
+    function deleteCalendarEvent(id) {
+      if (!Array.isArray(state.events)) return;
+      state.events = state.events.filter(ev => ev.id !== id);
+      saveState();
+      showToast(`Deleted event [${id}]`, "info");
+      renderCurrentTab();
+    }
+
+    function addCalendarQuickTask(e) {
+      e.preventDefault();
+      const title = document.getElementById("cal-task-title").value.trim();
+      const priority = document.getElementById("cal-task-priority").value;
+      if (!title) return;
+      const id = `K${state.counters.task++}`;
+      state.tasks.push({ id, title, priority, date: selectedCalendarDate, done: false, isPublic: false });
+      saveState();
+      showToast(`Added task [${id}] for ${selectedCalendarDate}`);
+      renderCurrentTab();
+    }
+
+    function addCalendarQuickThought(e) {
+      e.preventDefault();
+      const text = document.getElementById("cal-thought-text").value.trim();
+      const category = document.getElementById("cal-thought-cat").value;
+      if (!text) return;
+      const id = `T${state.counters.thought++}`;
+      state.thoughts.push({ id, text, category, date: selectedCalendarDate, timestamp: getISTTimeStr(), isPublic: false });
+      saveState();
+      showToast(`Saved thought [${id}] for ${selectedCalendarDate}`);
+      renderCurrentTab();
+    }
+
+    function addCalendarQuickCheckin(e) {
+      e.preventDefault();
+      const mood = document.getElementById("cal-checkin-mood").value;
+      const energy = Number(document.getElementById("cal-checkin-energy").value);
+      const id = `C${state.counters.checkin++}`;
+      state.checkins.push({ id, mood, energy, date: selectedCalendarDate, timestamp: getISTTimeStr(), isPublic: false });
+      saveState();
+      showToast(`Logged check-in [${id}] for ${selectedCalendarDate}`);
+      renderCurrentTab();
+    }
+
+    function toggleHabitForDate(habitId, dateStr) {
+      const h = state.habits.find(x => x.id === habitId);
+      if (!h) return;
+      if (!Array.isArray(h.completedDates)) h.completedDates = [];
+      const idx = h.completedDates.indexOf(dateStr);
+      if (idx === -1) h.completedDates.push(dateStr);
+      else h.completedDates.splice(idx, 1);
+      saveState();
+      renderCurrentTab();
+    }
+
+    function renderCalendar() {
+      const todayStr = getISTDateStr(0);
+      const monthNames = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December"
+      ];
+      const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+      const firstDayIdx = new Date(Date.UTC(calendarYear, calendarMonth, 1)).getUTCDay();
+      const daysInMonth = new Date(Date.UTC(calendarYear, calendarMonth + 1, 0)).getUTCDate();
+      const prevMonthDays = new Date(Date.UTC(calendarYear, calendarMonth, 0)).getUTCDate();
+
+      const cells = [];
+      // Previous month filler days
+      for (let i = firstDayIdx - 1; i >= 0; i--) {
+        const d = prevMonthDays - i;
+        const pm = calendarMonth === 0 ? 11 : calendarMonth - 1;
+        const py = calendarMonth === 0 ? calendarYear - 1 : calendarYear;
+        cells.push({
+          dateStr: `${py}-${String(pm + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+          dayNum: d,
+          inMonth: false
+        });
+      }
+      // Current month days
+      for (let d = 1; d <= daysInMonth; d++) {
+        cells.push({
+          dateStr: `${calendarYear}-${String(calendarMonth + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+          dayNum: d,
+          inMonth: true
+        });
+      }
+      // Next month filler days to complete the grid rows
+      let nextDay = 1;
+      while (cells.length % 7 !== 0) {
+        const nm = calendarMonth === 11 ? 0 : calendarMonth + 1;
+        const ny = calendarMonth === 11 ? calendarYear + 1 : calendarYear;
+        cells.push({
+          dateStr: `${ny}-${String(nm + 1).padStart(2, "0")}-${String(nextDay).padStart(2, "0")}`,
+          dayNum: nextDay++,
+          inMonth: false
+        });
+      }
+
+      const layerDefs = [
+        ["events", "🎉 Events", "bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/40"],
+        ["tasks", "✅ Tasks", "bg-indigo-500/20 text-indigo-300 border-indigo-500/40"],
+        ["habits", "🔥 Habits", "bg-emerald-500/20 text-emerald-300 border-emerald-500/40"],
+        ["thoughts", "💭 Thoughts", "bg-sky-500/20 text-sky-300 border-sky-500/40"],
+        ["checkins", "🌤️ Moods", "bg-amber-500/20 text-amber-300 border-amber-500/40"],
+        ["people", "🎂 People", "bg-rose-500/20 text-rose-300 border-rose-500/40"]
+      ];
+
+      const sel = getItemsForDate(selectedCalendarDate);
+
+      return `
+        <!-- Header & Month Controls -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2">
+              <button type="button" onclick="changeCalendarMonth(-1)" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-white">← Prev</button>
+              <button type="button" onclick="goCalendarToday()" class="px-3 py-1.5 rounded-xl bg-indigo-600/25 hover:bg-indigo-600/40 border border-indigo-500/40 text-xs sm:text-sm font-semibold text-indigo-200">Today</button>
+              <button type="button" onclick="changeCalendarMonth(1)" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-white">Next →</button>
+            </div>
+            <h3 class="text-lg sm:text-xl font-bold text-white">${monthNames[calendarMonth]} ${calendarYear}</h3>
+            <p class="text-[11px] text-slate-400">Events notify: 1d · 1h · 30m · start (IST)</p>
+          </div>
+
+          <!-- Toggleable Layer Filters -->
+          <div class="flex flex-wrap gap-2">
+            ${layerDefs.map(([key, label, activeCls]) => `
+              <button type="button" onclick="toggleCalendarLayer('${key}')" class="px-3 py-1 rounded-xl text-xs font-semibold border transition ${calendarLayers[key] ? activeCls : "bg-slate-950 text-slate-500 border-slate-800"}">
+                ${label}
+              </button>
+            `).join("")}
+          </div>
+        </section>
+
+        <!-- Google Calendar–Style Monthly Grid -->
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+          <div class="grid grid-cols-7 border-b border-slate-800 bg-slate-950/70">
+            ${dayNames.map(d => `<div class="py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-400">${d}</div>`).join("")}
+          </div>
+          <div class="grid grid-cols-7 auto-rows-fr">
+            ${cells.map(c => {
+              const info = getItemsForDate(c.dateStr);
+              const isToday = c.dateStr === todayStr;
+              const isSelected = c.dateStr === selectedCalendarDate;
+              const chips = [];
+
+              if (calendarLayers.events) info.eventsList.forEach(ev => chips.push({ text: `${ev.time} ${ev.title}`, cls: "bg-fuchsia-500/25 text-fuchsia-200" }));
+              if (calendarLayers.tasks) info.tasksList.forEach(t => chips.push({ text: `${t.done ? "✓ " : ""}${t.title}`, cls: t.done ? "bg-slate-800 text-slate-400 line-through" : "bg-indigo-500/25 text-indigo-200" }));
+              if (calendarLayers.people) info.peopleList.forEach(p => chips.push({ text: `🎂 ${p.name}`, cls: "bg-rose-500/25 text-rose-200" }));
+              if (calendarLayers.checkins && info.checkinsList.length) chips.push({ text: `Mood: ${info.checkinsList[info.checkinsList.length - 1].mood}`, cls: "bg-amber-500/25 text-amber-200" });
+              if (calendarLayers.habits && info.habitsDone.length) chips.push({ text: `🔥 ${info.habitsDone.length} habit(s)`, cls: "bg-emerald-500/25 text-emerald-200" });
+              if (calendarLayers.thoughts && info.thoughtsList.length) chips.push({ text: `💭 ${info.thoughtsList.length} thought(s)`, cls: "bg-sky-500/25 text-sky-200" });
+
+              const shown = chips.slice(0, 3);
+              const extra = chips.length - shown.length;
+
+              return `
+                <button
+                  type="button"
+                  onclick="selectCalendarDate('${c.dateStr}')"
+                  class="min-h-[82px] sm:min-h-[108px] p-1.5 sm:p-2 border-b border-r border-slate-800/80 text-left flex flex-col gap-1 transition hover:bg-slate-800/50 ${!c.inMonth ? "opacity-45 bg-slate-950/40" : ""} ${isSelected ? "ring-2 ring-inset ring-indigo-500 bg-indigo-950/25" : ""}"
+                >
+                  <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold ${isToday ? "bg-indigo-600 text-white" : "text-slate-200"}">${c.dayNum}</span>
+                  <div class="w-full space-y-0.5 overflow-hidden">
+                    ${shown.map(ch => `<div class="px-1.5 py-0.5 rounded text-[10px] leading-tight truncate ${ch.cls}">${esc(ch.text)}</div>`).join("")}
+                    ${extra > 0 ? `<div class="text-[10px] text-slate-400 pl-1">+${extra} more</div>` : ""}
+                  </div>
+                </button>
+              `;
+            }).join("")}
+          </div>
+        </section>
+
+        <!-- Selected Day Detail & Quick-Add Panel -->
+        <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <!-- Left: What's on this date -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white text-base">📆 ${esc(selectedCalendarDate)} ${selectedCalendarDate === todayStr ? '<span class="text-xs text-indigo-400 font-semibold">(Today)</span>' : ""}</h3>
+
+            ${sel.eventsList.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-fuchsia-300 uppercase tracking-wide">🎉 Events (${sel.eventsList.length})</p>
+                ${sel.eventsList.map(ev => `
+                  <div class="p-3 rounded-xl bg-slate-950 border border-fuchsia-500/30 flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                      <p class="text-sm font-bold text-white">${esc(ev.time)} — ${esc(ev.title)}</p>
+                      ${ev.note ? `<p class="text-xs text-slate-400 mt-0.5">${esc(ev.note)}</p>` : ""}
+                    </div>
+                    <button type="button" onclick="deleteCalendarEvent('${ev.id}')" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0">✕</button>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+
+            ${sel.tasksList.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-indigo-300 uppercase tracking-wide">✅ Tasks (${sel.tasksList.length})</p>
+                ${sel.tasksList.map(t => `
+                  <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                    <span class="text-sm ${t.done ? "line-through text-slate-500" : "text-white"} truncate">${esc(t.title)}</span>
+                    <button type="button" onclick="toggleTaskDone('${t.id}')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold ${t.done ? "bg-slate-800 text-slate-300" : "bg-emerald-600 text-white"} shrink-0">${t.done ? "Undo" : "Done"}</button>
+                  </div>
+                `).join("")}
+              </div>
+            ` : ""}
+
+            ${sel.peopleList.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-rose-300 uppercase tracking-wide">🎂 People Who Matter (${sel.peopleList.length})</p>
+                ${sel.peopleList.map(p => `<div class="p-3 rounded-xl bg-slate-950 border border-rose-500/30 text-sm text-white">${esc(p.name)} <span class="text-xs text-slate-400">(${esc(p.relation)})</span></div>`).join("")}
+              </div>
+            ` : ""}
+
+            ${sel.checkinsList.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-amber-300 uppercase tracking-wide">🌤️ Moods / Check-Ins (${sel.checkinsList.length})</p>
+                ${sel.checkinsList.map(c => `<div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200">Mood: <strong>${esc(c.mood)}</strong> · Energy: <strong>${c.energy}/10</strong> · ${esc(c.timestamp)}</div>`).join("")}
+              </div>
+            ` : ""}
+
+            ${sel.thoughtsList.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-sky-300 uppercase tracking-wide">💭 Thoughts (${sel.thoughtsList.length})</p>
+                ${sel.thoughtsList.map(th => `<div class="p-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap">${esc(th.text)}</div>`).join("")}
+              </div>
+            ` : ""}
+
+            ${state.habits.length ? `
+              <div class="space-y-2">
+                <p class="text-xs font-semibold text-emerald-300 uppercase tracking-wide">🔥 Habits on ${esc(selectedCalendarDate)}</p>
+                <div class="flex flex-wrap gap-2">
+                  ${state.habits.map(h => {
+                    const done = Array.isArray(h.completedDates) && h.completedDates.includes(selectedCalendarDate);
+                    return `<button type="button" onclick="toggleHabitForDate('${h.id}', '${selectedCalendarDate}')" class="px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${done ? "bg-emerald-600/25 border-emerald-500/40 text-emerald-200" : "bg-slate-950 border-slate-800 text-slate-400 hover:bg-slate-800"}">${done ? "✓ " : ""}${esc(h.name)}</button>`;
+                  }).join("")}
+                </div>
+              </div>
+            ` : ""}
+          </div>
+
+          <!-- Right: Quick-Add Anything to Selected Date -->
+          <div class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <h3 class="font-bold text-white text-base">➕ Add to ${esc(selectedCalendarDate)}</h3>
+            <div class="flex flex-wrap gap-2">
+              ${[
+                ["event", "🎉 Event"],
+                ["task", "✅ Task"],
+                ["thought", "💭 Thought"],
+                ["checkin", "🌤️ Mood"]
+              ].map(([t, label]) => `
+                <button type="button" onclick="calendarAddType='${t}';renderCurrentTab();" class="px-3 py-1.5 rounded-xl text-xs font-semibold transition ${calendarAddType === t ? "bg-indigo-600 text-white" : "bg-slate-950 border border-slate-800 text-slate-300 hover:bg-slate-800"}">${label}</button>
+              `).join("")}
+            </div>
+
+            ${calendarAddType === "event" ? `
+              <form onsubmit="addCalendarEvent(event)" class="space-y-3">
+                <input id="cal-ev-title" type="text" required placeholder="Event title (e.g. Math Exam, Group Study)..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-xs text-slate-400 mb-1">Start Time (IST)</label>
+                    <input id="cal-ev-time" type="time" required value="09:00" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white" />
+                  </div>
+                  <div>
+                    <label class="block text-xs text-slate-400 mb-1">Reminders</label>
+                    <p class="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-[11px] text-fuchsia-300">1d · 1h · 30m · At start</p>
+                  </div>
+                </div>
+                <textarea id="cal-ev-note" rows="2" placeholder="Optional note / link..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500"></textarea>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-fuchsia-600 hover:bg-fuchsia-500 text-white text-sm font-semibold transition">Add Event</button>
+              </form>
+            ` : ""}
+
+            ${calendarAddType === "task" ? `
+              <form onsubmit="addCalendarQuickTask(event)" class="space-y-3">
+                <input id="cal-task-title" type="text" required placeholder="Task title..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500" />
+                <select id="cal-task-priority" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                  ${PRIORITIES.map(p => `<option value="${p}" ${p === "Medium" ? "selected" : ""}>${p} Priority</option>`).join("")}
+                </select>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">Add Task</button>
+              </form>
+            ` : ""}
+
+            ${calendarAddType === "thought" ? `
+              <form onsubmit="addCalendarQuickThought(event)" class="space-y-3">
+                <textarea id="cal-thought-text" rows="3" required placeholder="Write a thought for this date..." class="w-full px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500"></textarea>
+                <select id="cal-thought-cat" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                  ${THOUGHT_CATEGORIES.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}
+                </select>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-semibold transition">Save Thought</button>
+              </form>
+            ` : ""}
+
+            ${calendarAddType === "checkin" ? `
+              <form onsubmit="addCalendarQuickCheckin(event)" class="space-y-3">
+                <select id="cal-checkin-mood" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200">
+                  ${MOODS.map(m => `<option value="${m}">${m}</option>`).join("")}
+                </select>
+                <div>
+                  <label class="block text-xs text-slate-400 mb-1">Energy: <span id="cal-energy-val" class="text-amber-300 font-bold">7</span>/10</label>
+                  <input id="cal-checkin-energy" type="range" min="1" max="10" value="7" oninput="document.getElementById('cal-energy-val').textContent=this.value" class="w-full accent-amber-500" />
+                </div>
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold transition">Save Mood</button>
+              </form>
+            ` : ""}
+          </div>
+        </section>
+      `;
+    }
+    
     // =========================================================================
     // 8. SECTION: THOUGHTS
     // =========================================================================
