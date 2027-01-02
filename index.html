@@ -61,6 +61,24 @@
     </div>
   </div>
 
+  <!-- Group Privacy Rules Confirmation Modal (Shown when clicking Accept on a Group Invite) -->
+  <div id="group-rules-modal" class="fixed inset-0 z-[65] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 hidden">
+    <div class="w-full max-w-md bg-slate-900 border border-indigo-500/40 rounded-2xl shadow-2xl p-6 space-y-4">
+      <div>
+        <h3 class="text-lg font-bold text-white">👥 Group Visibility Rules</h3>
+        <p class="text-xs text-slate-400 mt-1">Before joining <strong id="group-rules-name" class="text-indigo-300">this group</strong>, please confirm you understand:</p>
+      </div>
+      <div class="p-4 rounded-xl bg-slate-950 border border-amber-500/30 text-xs sm:text-sm text-slate-200 leading-relaxed space-y-2">
+        <p>🌐 <strong>Shared Group Dashboard Access:</strong> Even if you are <strong>not friends</strong> with every person in this group, <strong>every accepted member of the group can view your Public Dashboard</strong>.</p>
+        <p class="text-slate-400 text-xs">This includes only items you mark as <span class="text-emerald-300 font-semibold">🌐 Public</span> (tasks, thoughts, check-ins, habits, goals, resources, and public focus timer/sessions). Everything marked <span class="text-slate-300 font-semibold">🔒 Private</span> stays visible only to you.</p>
+      </div>
+      <div class="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5 pt-1">
+        <button type="button" onclick="cancelJoinGroupModal()" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs sm:text-sm font-semibold text-slate-200 transition">Cancel</button>
+        <button type="button" id="confirm-join-group-btn" onclick="confirmAcceptGroupInvite()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs sm:text-sm font-semibold text-white transition">Accept &amp; Join Group</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Delete Account Confirmation Modal -->
   <div id="delete-account-modal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 hidden">
     <div class="w-full max-w-md bg-slate-900 border border-rose-500/40 rounded-2xl shadow-2xl p-6 space-y-4">
@@ -359,6 +377,16 @@
     let directoryLoaded = false;
     let friendDropdownOpen = false;
 
+    // Groups feature state (multiple groups, invites, live chat)
+    let myGroups = [];
+    let incomingGroupInvites = [];
+    let activeGroup = null;
+    let activeGroupMembers = [];
+    let activeGroupMessages = [];
+    let groupLoading = false;
+    let groupChatChannel = null;
+    let pendingGroupInvite = null; // Holds invite while user reads Group Rules modal
+
     const THOUGHT_CATEGORIES = ["General", "Coding", "Study", "Health", "Project", "Personal"];
     const PRIORITIES = ["High", "Medium", "Low"];
     const DEFAULT_TASK_CATEGORIES = ["General", "Study", "Work", "Personal", "Health", "Errands"];
@@ -389,6 +417,7 @@
     const NAV_ITEMS = [
       { id: "dashboard", icon: "📊", label: "Daily Dashboard", subtitle: "Today's snapshot in Indian Standard Time" },
       { id: "friends", icon: "👥", label: "Friends", subtitle: "Add friends by email and view public dashboards" },
+      { id: "groups", icon: "🧑‍🤝‍🧑", label: "Groups", subtitle: "Create study groups, chat live & view members' public dashboards" },
       { id: "thoughts", icon: "💭", label: "Thoughts", subtitle: "Capture ideas, reflections, and lessons" },
       { id: "tasks", icon: "✅", label: "Tasks", subtitle: "Manage tasks, priorities, dates & privacy" },
       { id: "focus_timer", icon: "⏱️", label: "Focus Timer", subtitle: "Pomodoro timer linked to goals & custom categories" },
@@ -445,6 +474,7 @@
     let focusDraftCategory = "Study";
     let focusDraftGoalId = "";
     let focusDraftMinutes = 25;
+    let focusDraftIsPublic = true; // Focus timer defaults to Public so friends & group members can see it
 
     function isAdminUser() {
       return activeUserEmail.toLowerCase() === ADMIN_EMAIL;
@@ -490,7 +520,8 @@
         checkin: state.checkins,
         habit: state.habits,
         goal: state.goals,
-        resource: state.resources
+        resource: state.resources,
+        focus: state.focusSessions
       };
       const arr = listMap[type];
       if (!arr) return;
@@ -736,6 +767,14 @@
       directoryUsers = [];
       directoryLoaded = false;
       friendDropdownOpen = false;
+      unsubscribeGroupChat();
+      myGroups = [];
+      incomingGroupInvites = [];
+      activeGroup = null;
+      activeGroupMembers = [];
+      activeGroupMessages = [];
+      groupLoading = false;
+      pendingGroupInvite = null;
       myAdminAccessEnabled = true;
       myAuditLogs = [];
       adminUsersList = [];
@@ -1030,6 +1069,7 @@
       renderSidebar();
       renderCurrentTab();
       refreshFriendsData(false);
+      refreshGroupsData(false);
       loadMyAdminAccessAndLogs(false);
       registerServiceWorkerAndCheckPush();
       checkAndRecoverActiveFocusTimer();
@@ -1313,7 +1353,7 @@
         .filter(item => !item.adminOnly || isAdminUser())
         .map(item => {
           const active = item.id === activeTab;
-          const badgeCount = item.id === "friends" ? incomingRequests.length : 0;
+          const badgeCount = item.id === "friends" ? incomingRequests.length : (item.id === "groups" ? incomingGroupInvites.length : 0);
           return `
             <button
               onclick="switchTab('${item.id}')"
@@ -1337,10 +1377,21 @@
       if (tabId === "admin" && !isAdminUser()) return;
       activeTab = tabId;
       toggleSidebar(false);
+      if (tabId !== "groups") {
+        unsubscribeGroupChat();
+      }
       if (tabId === "friends") {
         viewingFriend = null;
         viewingFriendData = null;
         refreshFriendsData(true);
+      } else if (tabId === "groups") {
+        activeGroup = null;
+        activeGroupMembers = [];
+        activeGroupMessages = [];
+        viewingFriend = null;
+        viewingFriendData = null;
+        refreshGroupsData(true);
+        loadDirectoryUsers(false);
       } else if (tabId === "admin") {
         adminViewingUser = null;
         adminViewingData = null;
@@ -1364,6 +1415,7 @@
       switch (activeTab) {
         case "dashboard": main.innerHTML = renderDashboard(); break;
         case "friends": main.innerHTML = renderFriends(); break;
+        case "groups": main.innerHTML = renderGroups(); break;
         case "thoughts": main.innerHTML = renderThoughts(); break;
         case "tasks": main.innerHTML = renderTasks(); break;
         case "focus_timer": main.innerHTML = renderFocusTimer(); break;
@@ -1915,6 +1967,19 @@
       const habits = Array.isArray(d.habits) ? d.habits : [];
       const goals = Array.isArray(d.goals) ? d.goals : [];
       const resources = Array.isArray(d.resources) ? d.resources : [];
+      const focusSessions = Array.isArray(d.focusSessions) ? d.focusSessions : [];
+      const activeFocus = (d.activeFocusTimer && typeof d.activeFocusTimer === "object") ? d.activeFocusTimer : null;
+      const todayFocusSessions = focusSessions.filter(s => s.date === today);
+      const focusTotals = new Map();
+      let focusGrandTotal = 0;
+      todayFocusSessions.forEach(s => {
+        const cat = s.category || "Other";
+        const mins = Number(s.durationMin) || 0;
+        focusTotals.set(cat, (focusTotals.get(cat) || 0) + mins);
+        focusGrandTotal += mins;
+      });
+      const focusRows = [...focusTotals.entries()].sort((a, b) => b[1] - a[1]);
+      const backLabel = activeTab === "groups" ? "← Back to Group" : "← Back to Friends";
 
       const overdueTasks = tasks.filter(t => !t.done && t.date < today).sort((a, b) => a.date.localeCompare(b.date));
       const todayTasks = tasks.filter(t => t.date === today);
@@ -1931,7 +1996,7 @@
           </div>
           <div class="flex gap-2">
             <button onclick="openFriendDashboard('${esc(f.id)}')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
-            <button onclick="closeFriendDashboard()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">← Back to Friends</button>
+            <button onclick="closeFriendDashboard()" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-xs font-semibold text-white">${backLabel}</button>
           </div>
         </section>
 
@@ -2096,6 +2161,36 @@
             </div>
           `}
         </section>
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h3 class="font-bold text-white">⏱️ Public Focus Timer &amp; Today's Focus (${formatMinutesReadable(focusGrandTotal)})</h3>
+            ${activeFocus ? `<span class="px-2.5 py-1 rounded-lg text-xs font-semibold ${activeFocus.status === "running" ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-300" : "bg-amber-500/15 border border-amber-500/40 text-amber-300"}">${activeFocus.status === "running" ? "● Focusing now" : "⏸ Paused"} · ${esc(activeFocus.category || "Focus")} (${activeFocus.durationMin || 25}m)</span>` : `<span class="text-xs text-slate-500">Not focusing right now</span>`}
+          </div>
+          ${activeFocus && activeFocus.status === "running" && activeFocus.endTime ? `
+            <div class="p-3 rounded-xl bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-200">
+              Live session remaining: <strong class="font-mono">${formatFocusMs(Math.max(0, Number(activeFocus.endTime) - Date.now()))}</strong>
+            </div>
+          ` : ""}
+          ${focusRows.length === 0 ? `<p class="text-sm text-slate-500">No public focus sessions logged today.</p>` : `
+            <div class="space-y-2.5">
+              ${focusRows.map(([cat, mins]) => {
+                const pct = focusGrandTotal > 0 ? Math.max(4, Math.round((mins / focusGrandTotal) * 100)) : 0;
+                return `
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between text-xs">
+                      <span class="font-semibold text-slate-200">${esc(cat)}</span>
+                      <span class="text-indigo-300 font-semibold">${formatMinutesReadable(mins)}</span>
+                    </div>
+                    <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                      <div class="h-full bg-indigo-500 rounded-full" style="width:${pct}%"></div>
+                    </div>
+                  </div>
+                `;
+              }).join("")}
+            </div>
+          `}
+        </section>
       `;
     }
 
@@ -2219,6 +2314,501 @@
             </div>
           </section>
         ` : ""}
+      `;
+    }
+
+    // =========================================================================
+    // 7B. SECTION: GROUPS, INVITES, PRIVACY POP-UP & LIVE CHAT
+    // =========================================================================
+    function unsubscribeGroupChat() {
+      if (groupChatChannel && supabaseClient) {
+        try { supabaseClient.removeChannel(groupChatChannel); } catch (err) {}
+        groupChatChannel = null;
+      }
+    }
+
+    async function refreshGroupsData(rerender = false) {
+      if (!supabaseClient || !activeUserId) return;
+      try {
+        const { data: myRows, error } = await supabaseClient
+          .from("group_members")
+          .select("id, group_id, status, invited_by")
+          .eq("user_id", activeUserId);
+        if (error) throw error;
+
+        const rows = myRows || [];
+        const groupIds = [...new Set(rows.map(r => r.group_id))];
+        let groupMap = {};
+        if (groupIds.length > 0) {
+          const { data: grps } = await supabaseClient
+            .from("groups")
+            .select("id, name, description, created_by, created_at")
+            .in("id", groupIds);
+          (grps || []).forEach(g => { groupMap[g.id] = g; });
+        }
+
+        myGroups = [];
+        incomingGroupInvites = [];
+
+        rows.forEach(r => {
+          const g = groupMap[r.group_id];
+          if (!g) return;
+          const entry = {
+            membershipId: r.id,
+            id: g.id,
+            name: g.name,
+            description: g.description || "",
+            createdBy: g.created_by,
+            invitedBy: r.invited_by
+          };
+          if (r.status === "accepted") myGroups.push(entry);
+          else incomingGroupInvites.push(entry);
+        });
+
+        renderSidebar();
+        if (rerender && activeTab === "groups") renderCurrentTab();
+      } catch (err) {
+        console.error("Failed to load groups:", err.message);
+      }
+    }
+
+    async function createGroup(e) {
+      e.preventDefault();
+      const nameInput = document.getElementById("group-name-input");
+      const descInput = document.getElementById("group-desc-input");
+      const name = (nameInput ? nameInput.value : "").trim();
+      const description = (descInput ? descInput.value : "").trim();
+      if (!name || !supabaseClient || !activeUserId) return;
+
+      try {
+        const { data: grp, error: grpErr } = await supabaseClient
+          .from("groups")
+          .insert({ name, description, created_by: activeUserId })
+          .select()
+          .single();
+        if (grpErr) throw grpErr;
+
+        const { error: memErr } = await supabaseClient
+          .from("group_members")
+          .insert({ group_id: grp.id, user_id: activeUserId, status: "accepted", invited_by: activeUserId });
+        if (memErr) throw memErr;
+
+        showToast(`Created group "${name}"!`);
+        await refreshGroupsData(true);
+      } catch (err) {
+        showToast(`Could not create group: ${err.message}`, "error");
+      }
+    }
+
+    function openGroupRulesModal(membershipId, groupName) {
+      pendingGroupInvite = { membershipId, groupName };
+      const nameEl = document.getElementById("group-rules-name");
+      const modal = document.getElementById("group-rules-modal");
+      if (nameEl) nameEl.textContent = groupName || "this group";
+      if (modal) modal.classList.remove("hidden");
+    }
+
+    function cancelJoinGroupModal() {
+      pendingGroupInvite = null;
+      const modal = document.getElementById("group-rules-modal");
+      if (modal) modal.classList.add("hidden");
+    }
+
+    async function confirmAcceptGroupInvite() {
+      if (!pendingGroupInvite || !supabaseClient) return;
+      const { membershipId, groupName } = pendingGroupInvite;
+      const btn = document.getElementById("confirm-join-group-btn");
+      if (btn) btn.disabled = true;
+
+      try {
+        const { error } = await supabaseClient
+          .from("group_members")
+          .update({ status: "accepted" })
+          .eq("id", membershipId);
+        if (error) throw error;
+
+        cancelJoinGroupModal();
+        showToast(`Joined group "${groupName}"!`);
+        await refreshGroupsData(true);
+      } catch (err) {
+        showToast(`Could not join group: ${err.message}`, "error");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function declineOrLeaveGroup(membershipId, label = "left") {
+      if (!supabaseClient) return;
+      try {
+        const { error } = await supabaseClient
+          .from("group_members")
+          .delete()
+          .eq("id", membershipId);
+        if (error) throw error;
+
+        if (label === "left") {
+          unsubscribeGroupChat();
+          activeGroup = null;
+        }
+        showToast(`Group ${label}.`, "info");
+        await refreshGroupsData(true);
+      } catch (err) {
+        showToast(`Action failed: ${err.message}`, "error");
+      }
+    }
+
+    async function openGroupView(groupId) {
+      const grp = myGroups.find(g => g.id === groupId);
+      if (!grp || !supabaseClient) return;
+      activeGroup = grp;
+      viewingFriend = null;
+      viewingFriendData = null;
+      groupLoading = true;
+      renderCurrentTab();
+
+      try {
+        await Promise.all([loadGroupMembers(groupId), loadGroupMessages(groupId)]);
+        subscribeGroupChat(groupId);
+      } catch (err) {
+        showToast(`Could not open group: ${err.message}`, "error");
+      } finally {
+        groupLoading = false;
+        if (activeTab === "groups" && activeGroup && activeGroup.id === groupId) {
+          renderCurrentTab();
+          scrollGroupChatToBottom();
+        }
+      }
+    }
+
+    function closeGroupView() {
+      unsubscribeGroupChat();
+      activeGroup = null;
+      activeGroupMembers = [];
+      activeGroupMessages = [];
+      viewingFriend = null;
+      viewingFriendData = null;
+      renderCurrentTab();
+    }
+
+    async function loadGroupMembers(groupId) {
+      const { data: rows, error } = await supabaseClient
+        .from("group_members")
+        .select("id, user_id, status, invited_by")
+        .eq("group_id", groupId);
+      if (error) throw error;
+
+      const userIds = [...new Set((rows || []).map(r => r.user_id))];
+      let profileMap = {};
+      if (userIds.length > 0) {
+        const { data: profs } = await supabaseClient
+          .from("profiles")
+          .select("id, email, display_name")
+          .in("id", userIds);
+        (profs || []).forEach(p => { profileMap[p.id] = p; });
+      }
+
+      activeGroupMembers = (rows || []).map(r => {
+        const p = profileMap[r.user_id] || { id: r.user_id, email: "Unknown", display_name: "Member" };
+        return {
+          membershipId: r.id,
+          userId: r.user_id,
+          status: r.status,
+          email: p.email,
+          displayName: p.display_name || p.email.split("@")[0]
+        };
+      });
+    }
+
+    async function loadGroupMessages(groupId) {
+      const { data, error } = await supabaseClient
+        .from("group_messages")
+        .select("id, group_id, user_id, sender_name, content, created_at")
+        .eq("group_id", groupId)
+        .order("created_at", { ascending: true })
+        .limit(100);
+      if (error) throw error;
+      activeGroupMessages = Array.isArray(data) ? data : [];
+    }
+
+    function subscribeGroupChat(groupId) {
+      unsubscribeGroupChat();
+      if (!supabaseClient) return;
+      groupChatChannel = supabaseClient
+        .channel(`group-chat-${groupId}`)
+        .on(
+          "postgres_changes",
+          { event: "INSERT", schema: "public", table: "group_messages", filter: `group_id=eq.${groupId}` },
+          (payload) => {
+            const msg = payload.new;
+            if (!msg) return;
+            if (activeGroupMessages.some(m => m.id === msg.id)) return;
+            activeGroupMessages.push(msg);
+            if (activeTab === "groups" && activeGroup && activeGroup.id === groupId) {
+              const box = document.getElementById("group-chat-messages");
+              if (box) {
+                box.innerHTML = renderGroupChatMessagesMarkup();
+                scrollGroupChatToBottom();
+              }
+            }
+          }
+        )
+        .subscribe();
+    }
+
+    function scrollGroupChatToBottom() {
+      const box = document.getElementById("group-chat-messages");
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+
+    async function sendGroupMessage(e) {
+      e.preventDefault();
+      if (!activeGroup || !supabaseClient || !activeUserId) return;
+      const input = document.getElementById("group-chat-input");
+      const content = (input ? input.value : "").trim();
+      if (!content) return;
+      input.value = "";
+
+      try {
+        const senderName = activeUserDisplayName || activeUserEmail.split("@")[0];
+        const { data, error } = await supabaseClient
+          .from("group_messages")
+          .insert({
+            group_id: activeGroup.id,
+            user_id: activeUserId,
+            sender_name: senderName,
+            content
+          })
+          .select()
+          .single();
+        if (error) throw error;
+        if (data && !activeGroupMessages.some(m => m.id === data.id)) {
+          activeGroupMessages.push(data);
+          const box = document.getElementById("group-chat-messages");
+          if (box) {
+            box.innerHTML = renderGroupChatMessagesMarkup();
+            scrollGroupChatToBottom();
+          }
+        }
+      } catch (err) {
+        showToast(`Could not send message: ${err.message}`, "error");
+      }
+    }
+
+    async function inviteMemberToGroup(e) {
+      e.preventDefault();
+      if (!activeGroup || !supabaseClient) return;
+      const input = document.getElementById("group-invite-email");
+      const email = (input ? input.value : "").trim().toLowerCase();
+      if (!isValidEmail(email)) {
+        showToast("Please enter a valid email address.", "error");
+        return;
+      }
+
+      try {
+        const { data, error } = await supabaseClient.rpc("find_user_by_email", { search_email: email });
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          showToast(`No SecondBrain account found for "${email}".`, "error");
+          return;
+        }
+        const target = data[0];
+        const already = activeGroupMembers.some(m => m.userId === target.id);
+        if (already) {
+          showToast(`${email} is already in this group or has a pending invite.`, "info");
+          return;
+        }
+
+        const { error: invErr } = await supabaseClient
+          .from("group_members")
+          .insert({
+            group_id: activeGroup.id,
+            user_id: target.id,
+            status: "pending",
+            invited_by: activeUserId
+          });
+        if (invErr) throw invErr;
+
+        if (input) input.value = "";
+        showToast(`Sent group invite to ${email}!`);
+        await loadGroupMembers(activeGroup.id);
+        renderCurrentTab();
+      } catch (err) {
+        showToast(`Invite failed: ${err.message}`, "error");
+      }
+    }
+
+    async function openGroupMemberDashboard(userId) {
+      const m = activeGroupMembers.find(x => x.userId === userId);
+      if (!m || userId === activeUserId) return;
+      viewingFriend = { id: m.userId, email: m.email, displayName: m.displayName };
+      viewingFriendData = null;
+      friendLoading = true;
+      renderCurrentTab();
+
+      try {
+        const { data, error } = await supabaseClient.rpc("get_friend_dashboard", { friend_uid: userId });
+        if (error) throw error;
+        if (!data) {
+          showToast("Could not access this member's dashboard.", "error");
+          viewingFriend = null;
+        } else {
+          viewingFriendData = data;
+        }
+      } catch (err) {
+        showToast(`Could not load member dashboard: ${err.message}`, "error");
+        viewingFriend = null;
+      } finally {
+        friendLoading = false;
+        renderCurrentTab();
+      }
+    }
+
+    function renderGroupChatMessagesMarkup() {
+      if (activeGroupMessages.length === 0) {
+        return `<p class="text-sm text-slate-500 text-center py-8">No messages yet. Say hi to your group!</p>`;
+      }
+      return activeGroupMessages.map(msg => {
+        const isMe = msg.user_id === activeUserId;
+        return `
+          <div class="flex ${isMe ? "justify-end" : "justify-start"}">
+            <div class="max-w-[82%] rounded-2xl px-3.5 py-2.5 text-sm ${isMe ? "bg-indigo-600 text-white" : "bg-slate-950 border border-slate-800 text-slate-200"}">
+              ${!isMe ? `<p class="text-[10px] font-semibold text-indigo-300 mb-0.5">${esc(msg.sender_name)}</p>` : ""}
+              <p class="whitespace-pre-wrap break-words">${esc(msg.content)}</p>
+              <p class="text-[10px] opacity-60 mt-1">${esc(formatDateTimeIN(msg.created_at))}</p>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderGroups() {
+      if (viewingFriend && activeTab === "groups") return renderFriendDashboardView();
+
+      if (activeGroup) {
+        const acceptedMembers = activeGroupMembers.filter(m => m.status === "accepted");
+        const pendingMembers = activeGroupMembers.filter(m => m.status === "pending");
+        const myMembership = myGroups.find(g => g.id === activeGroup.id);
+
+        return `
+          <section class="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-indigo-500/30 rounded-2xl p-4">
+            <div>
+              <p class="text-xs text-indigo-400 font-semibold uppercase tracking-wider">🧑‍🤝‍🧑 Group · Live Chat &amp; Shared Public Dashboards</p>
+              <h3 class="text-base sm:text-lg font-bold text-white mt-0.5">${esc(activeGroup.name)}</h3>
+              ${activeGroup.description ? `<p class="text-xs text-slate-400 mt-0.5">${esc(activeGroup.description)}</p>` : ""}
+            </div>
+            <div class="flex flex-wrap gap-2">
+              ${myMembership ? `<button onclick="declineOrLeaveGroup('${esc(myMembership.membershipId)}', 'left')" class="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-xs font-semibold text-rose-300">Leave Group</button>` : ""}
+              <button onclick="closeGroupView()" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">← Back to Groups</button>
+            </div>
+          </section>
+
+          <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            <!-- Left 2 cols: Live Chat -->
+            <section class="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col gap-3 min-h-[420px]">
+              <div class="flex items-center justify-between">
+                <h3 class="font-bold text-white text-sm">💬 Live Group Chat</h3>
+                <span class="text-[11px] text-emerald-400">● Realtime</span>
+              </div>
+              <div id="group-chat-messages" class="flex-1 overflow-y-auto space-y-2.5 max-h-[380px] pr-1">
+                ${groupLoading ? `<p class="text-xs text-indigo-300 animate-pulse text-center py-8">Loading chat...</p>` : renderGroupChatMessagesMarkup()}
+              </div>
+              <form onsubmit="sendGroupMessage(event)" class="flex gap-2">
+                <input id="group-chat-input" type="text" required autocomplete="off" placeholder="Message ${esc(activeGroup.name)}..." class="flex-1 px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+                <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition shrink-0">Send</button>
+              </form>
+            </section>
+
+            <!-- Right col: Members & Invite -->
+            <section class="space-y-4">
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <h3 class="font-bold text-white text-sm">➕ Invite Member</h3>
+                <form onsubmit="inviteMemberToGroup(event)" class="space-y-2">
+                  <input id="group-invite-email" type="email" required list="group-dir-datalist" placeholder="member@gmail.com" class="w-full px-3.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+                  <datalist id="group-dir-datalist">
+                    ${directoryUsers.map(u => `<option value="${esc(u.email)}">${esc(u.display_name)}</option>`).join("")}
+                  </datalist>
+                  <button type="submit" class="w-full py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition">Send Group Invite</button>
+                </form>
+              </div>
+
+              <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5">
+                <h3 class="font-bold text-white text-sm">👥 Members (${acceptedMembers.length})</h3>
+                <p class="text-[11px] text-slate-400">Any member can view another member's Public Dashboard.</p>
+                <div class="space-y-2">
+                  ${acceptedMembers.map(m => `
+                    <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <p class="text-xs font-bold text-white truncate">${esc(m.displayName)}${m.userId === activeUserId ? " (You)" : ""}</p>
+                        <p class="text-[10px] text-slate-400 truncate">${esc(m.email)}</p>
+                      </div>
+                      ${m.userId !== activeUserId ? `<button onclick="openGroupMemberDashboard('${esc(m.userId)}')" class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-[11px] font-semibold text-white shrink-0">Dashboard</button>` : ""}
+                    </div>
+                  `).join("")}
+                </div>
+                ${pendingMembers.length > 0 ? `
+                  <div class="pt-2 border-t border-slate-800 space-y-1.5">
+                    <p class="text-[11px] font-semibold text-amber-300">⏳ Pending Invites (${pendingMembers.length})</p>
+                    ${pendingMembers.map(m => `<p class="text-[11px] text-slate-400 truncate">• ${esc(m.displayName)} (${esc(m.email)})</p>`).join("")}
+                  </div>
+                ` : ""}
+              </div>
+            </section>
+          </div>
+        `;
+      }
+
+      return `
+        <form onsubmit="createGroup(event)" class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div>
+            <h3 class="font-bold text-white">🧑‍🤝‍🧑 Create a New Group</h3>
+            <p class="text-xs text-slate-400 mt-0.5">You can join multiple groups at the same time. Group members can chat live and view each other's Public Dashboards.</p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <input id="group-name-input" type="text" required maxlength="40" placeholder="Group name (e.g. Board Exam Squad)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+            <input id="group-desc-input" type="text" maxlength="100" placeholder="Short description (optional)..." class="px-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500" />
+          </div>
+          <button type="submit" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition">+ Create Group</button>
+        </form>
+
+        ${incomingGroupInvites.length > 0 ? `
+          <section class="bg-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-3">
+            <h3 class="font-bold text-amber-300">📩 Incoming Group Invites (${incomingGroupInvites.length})</h3>
+            <div class="space-y-2">
+              ${incomingGroupInvites.map(inv => `
+                <div class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p class="text-sm font-bold text-white">${esc(inv.name)}</p>
+                    ${inv.description ? `<p class="text-xs text-slate-400">${esc(inv.description)}</p>` : ""}
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" onclick="openGroupRulesModal('${esc(inv.membershipId)}', '${esc(inv.name)}')" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Accept</button>
+                    <button type="button" onclick="declineOrLeaveGroup('${esc(inv.membershipId)}', 'invite declined')" class="px-3.5 py-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-xs font-semibold">Decline</button>
+                  </div>
+                </div>
+              `).join("")}
+            </div>
+          </section>
+        ` : ""}
+
+        <section class="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-white">Your Groups (${myGroups.length})</h3>
+            <button onclick="refreshGroupsData(true)" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">↻ Refresh</button>
+          </div>
+          ${myGroups.length === 0 ? `<p class="text-sm text-slate-500">You aren't in any groups yet. Create one above or accept an invite!</p>` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              ${myGroups.map(g => `
+                <div class="p-4 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                  <div class="min-w-0">
+                    <p class="text-sm font-bold text-white truncate">${esc(g.name)}</p>
+                    ${g.description ? `<p class="text-xs text-slate-400 truncate mt-0.5">${esc(g.description)}</p>` : ""}
+                  </div>
+                  <button onclick="openGroupView('${esc(g.id)}')" class="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0">Open Chat &amp; Members</button>
+                </div>
+              `).join("")}
+            </div>
+          `}
+        </section>
       `;
     }
 
@@ -3523,29 +4113,88 @@
       return rem > 0 ? `${h}h ${rem}m` : `${h}h`;
     }
 
-    // Generates a tiny silent WAV blob URL so mobile browsers can show Spotify-style lock-screen controls
+    // Builds a real 1-second silent WAV file in memory so mobile browsers (Android Chrome / iOS Safari)
+    // treat the Focus Timer as active media and display Spotify-style lock-screen controls.
+    function createSilentWavBlobUrl() {
+      const sampleRate = 8000;
+      const numSamples = sampleRate; // 1 second of silence
+      const buffer = new ArrayBuffer(44 + numSamples * 2);
+      const view = new DataView(buffer);
+      const writeStr = (offset, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + numSamples * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);       // PCM chunk size
+      view.setUint16(20, 1, true);        // PCM format
+      view.setUint16(22, 1, true);        // Mono
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true);
+      view.setUint16(32, 2, true);        // Block align
+      view.setUint16(34, 16, true);       // 16-bit
+      writeStr(36, "data");
+      view.setUint32(40, numSamples * 2, true);
+      // Samples stay 0 (complete silence)
+      return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+    }
+
+    // Icon shown on the lock-screen media notification card
+    const FOCUS_ARTWORK_URL = "data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+        <rect width="256" height="256" rx="56" fill="#4f46e5"/>
+        <text x="128" y="148" font-family="sans-serif" font-size="112" font-weight="700" text-anchor="middle" fill="#ffffff">SB</text>
+      </svg>`
+    );
+
+    let lastMediaTitleSec = -1;
+
     function getSilentAudioEl() {
       if (focusAudioEl) return focusAudioEl;
       try {
-        const wavBase64 = "UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
-        focusAudioEl = new Audio(`data:audio/wav;base64,${wavBase64}`);
+        focusAudioEl = new Audio(createSilentWavBlobUrl());
         focusAudioEl.loop = true;
         focusAudioEl.volume = 0.01;
+        focusAudioEl.preload = "auto";
+        focusAudioEl.setAttribute("playsinline", "true");
       } catch (err) {
         focusAudioEl = null;
       }
       return focusAudioEl;
     }
 
-    function updateMediaSessionMetadata(timer) {
+    function updateMediaSessionMetadata(timer, remainingMs = null) {
       if (!("mediaSession" in navigator) || !timer) return;
       try {
         const goal = timer.goalId ? state.goals.find(g => g.id === timer.goalId) : null;
+        const totalSec = Math.max(1, (Number(timer.durationMin) || 25) * 60);
+        const remMs = remainingMs !== null
+          ? remainingMs
+          : (timer.status === "running" && timer.endTime ? Math.max(0, timer.endTime - Date.now()) : (Number(timer.remainingMs) || totalSec * 1000));
+        const remSec = Math.max(0, Math.ceil(remMs / 1000));
+        const elapsedSec = Math.min(totalSec, Math.max(0, totalSec - remSec));
+
         navigator.mediaSession.metadata = new MediaMetadata({
-          title: `Focus: ${timer.category || "Study"}`,
-          artist: goal ? `Goal: ${goal.title}` : "SecondBrain Focus Timer",
-          album: `${timer.durationMin || 25} min session`
+          title: `${timer.status === "paused" ? "⏸" : "⏳"} ${formatFocusMs(remMs)} · ${timer.category || "Focus"}`,
+          artist: goal ? `🎯 ${goal.title}` : "SecondBrain Focus Timer",
+          album: `${timer.durationMin || 25} min session`,
+          artwork: [
+            { src: FOCUS_ARTWORK_URL, sizes: "256x256", type: "image/svg+xml" }
+          ]
         });
+
+        navigator.mediaSession.playbackState = timer.status === "running" ? "playing" : "paused";
+
+        if (typeof navigator.mediaSession.setPositionState === "function") {
+          navigator.mediaSession.setPositionState({
+            duration: totalSec,
+            playbackRate: timer.status === "running" ? 1 : 0,
+            position: elapsedSec
+          });
+        }
+
+        // Bind lock-screen buttons (Pause, Play/Resume, Stop)
         navigator.mediaSession.setActionHandler("play", () => resumeFocusTimer());
         navigator.mediaSession.setActionHandler("pause", () => pauseFocusTimer());
         navigator.mediaSession.setActionHandler("stop", () => resetFocusTimer());
@@ -3558,7 +4207,17 @@
       if (audio) {
         audio.play().catch(() => {});
       }
+      lastMediaTitleSec = -1;
       updateMediaSessionMetadata(timer);
+    }
+
+    function pauseFocusMediaKeepAlive(timer) {
+      if (focusAudioEl) {
+        try { focusAudioEl.pause(); } catch (err) {}
+      }
+      if ("mediaSession" in navigator && timer) {
+        updateMediaSessionMetadata(timer, timer.remainingMs);
+      }
     }
 
     function stopFocusMediaKeepAlive() {
@@ -3566,8 +4225,12 @@
         try { focusAudioEl.pause(); } catch (err) {}
       }
       if ("mediaSession" in navigator) {
-        try { navigator.mediaSession.playbackState = "none"; } catch (err) {}
+        try {
+          navigator.mediaSession.playbackState = "none";
+          navigator.mediaSession.metadata = null;
+        } catch (err) {}
       }
+      lastMediaTitleSec = -1;
     }
 
     // Soft completion chime using the Web Audio API (no external audio file needed)
@@ -3670,6 +4333,11 @@
         const display = document.getElementById("focus-time-display");
         if (display) display.textContent = formatFocusMs(rem);
         document.title = `⏳ ${formatFocusMs(rem)} · ${t.category} — SecondBrain`;
+        const secNow = Math.ceil(rem / 1000);
+        if (focusMediaEnabled && secNow !== lastMediaTitleSec) {
+          lastMediaTitleSec = secNow;
+          updateMediaSessionMetadata(t, rem);
+        }
       }, 500);
     }
 
@@ -3700,6 +4368,7 @@
       focusDraftMinutes = durationMin;
 
       const durationMs = durationMin * 60 * 1000;
+      const isPublic = focusDraftIsPublic;
       const timer = {
         status: "running",
         category,
@@ -3707,7 +4376,8 @@
         durationMin,
         startedAt: Date.now(),
         endTime: Date.now() + durationMs,
-        remainingMs: durationMs
+        remainingMs: durationMs,
+        isPublic
       };
       state.activeFocusTimer = timer;
       saveState();
@@ -3724,7 +4394,7 @@
       t.status = "paused";
       t.endTime = null;
       if (focusIntervalId) { clearInterval(focusIntervalId); focusIntervalId = null; }
-      stopFocusMediaKeepAlive();
+      pauseFocusMediaKeepAlive(t);
       document.title = "SecondBrain — Personal Digital Journal & Productivity Hub";
       saveState();
       renderCurrentTab();
@@ -3766,7 +4436,8 @@
         goalTitle: goal ? goal.title : "",
         durationMin: Number(t.durationMin) || 25,
         date: getISTDateStr(0),
-        timestamp: getISTTimeStr()
+        timestamp: getISTTimeStr(),
+        isPublic: t.isPublic !== false
       });
       state.activeFocusTimer = null;
       if (focusIntervalId) { clearInterval(focusIntervalId); focusIntervalId = null; }
@@ -3776,6 +4447,19 @@
       notifyFocusComplete(t.category || "Focus", t.durationMin || 25);
       showToast(`Completed ${t.durationMin}m focus on "${t.category}"! [${id}]`);
       if (activeTab === "focus_timer" || activeTab === "dashboard") renderCurrentTab();
+    }
+
+    function toggleActiveFocusVisibility() {
+      const t = state.activeFocusTimer;
+      if (!t) {
+        focusDraftIsPublic = !focusDraftIsPublic;
+        renderCurrentTab();
+        return;
+      }
+      t.isPublic = !(t.isPublic !== false);
+      saveState();
+      showToast(`Active focus timer is now ${t.isPublic ? "Public" : "Private"}.`, "info");
+      renderCurrentTab();
     }
 
     function deleteFocusSession(id) {
@@ -3843,10 +4527,15 @@
             <span class="px-3 py-1 rounded-xl ${isRunning ? "bg-emerald-500/15 border border-emerald-500/40 text-emerald-300" : isPaused ? "bg-amber-500/15 border border-amber-500/40 text-amber-300" : "bg-slate-800 text-slate-300"} font-semibold">
               ${isRunning ? `● Running · ${esc(t.category)}` : isPaused ? `⏸ Paused · ${esc(t.category)}` : "Ready to focus"}
             </span>
-            <label class="inline-flex items-center gap-2 text-slate-400 cursor-pointer">
-              <input type="checkbox" ${focusMediaEnabled ? "checked" : ""} onchange="focusMediaEnabled=this.checked; if(!this.checked) stopFocusMediaKeepAlive();" class="accent-indigo-500" />
-              <span>Mobile lock-screen controls (Spotify-style)</span>
-            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="toggleActiveFocusVisibility()" class="px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition ${(t ? t.isPublic !== false : focusDraftIsPublic) ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300" : "bg-slate-800 border-slate-700 text-slate-300"}">
+                ${(t ? t.isPublic !== false : focusDraftIsPublic) ? "🌐 Public" : "🔒 Private"}
+              </button>
+              <label class="inline-flex items-center gap-2 text-slate-400 cursor-pointer">
+                <input type="checkbox" ${focusMediaEnabled ? "checked" : ""} onchange="focusMediaEnabled=this.checked; if(!this.checked) stopFocusMediaKeepAlive();" class="accent-indigo-500" />
+                <span>Mobile lock-screen controls</span>
+              </label>
+            </div>
           </div>
 
           <div id="focus-time-display" class="text-6xl sm:text-7xl font-bold font-mono tracking-tight text-white">
@@ -3950,7 +4639,10 @@
                       <p class="text-sm font-semibold text-white truncate">${esc(s.category)} · ${s.durationMin}m</p>
                       <p class="text-[11px] text-slate-400 truncate">${esc(s.date)} · ${esc(s.timestamp)}${s.goalTitle ? ` · 🎯 ${esc(s.goalTitle)}` : ""}</p>
                     </div>
-                    <button type="button" onclick="deleteFocusSession('${s.id}')" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0">✕</button>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      ${visibilityToggleBtn("focus", s.id, s.isPublic !== false)}
+                      <button type="button" onclick="deleteFocusSession('${s.id}')" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-xs text-rose-300 shrink-0">✕</button>
+                    </div>
                   </div>
                 `).join("")}
               </div>
